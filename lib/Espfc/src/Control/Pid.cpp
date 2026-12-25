@@ -2,6 +2,7 @@
 #include "Hal/FastCode.hpp"
 #include "Utils/Math.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace Espfc::Control {
 
@@ -16,7 +17,34 @@ Pid::Pid()
 
 void Pid::begin()
 {
-  dt = 1.f / rate;
+  _valid = std::isfinite(rate) && rate > 0.0f;
+
+  dt = _valid ? 1.0f / rate : 0.0f;
+
+  if (!std::isfinite(dt) || dt <= 0.0f)
+  {
+    _valid = false;
+    dt = 0.0f;
+  }
+
+  resetHistory();
+}
+
+void Pid::resetHistory()
+{
+  _historyReady = false;
+
+  prevMeasurement = 0.0f;
+  prevSetpoint = 0.0f;
+  prevError = 0.0f;
+
+  dTerm = 0.0f;
+  fTerm = 0.0f;
+
+  dtermNotchFilter.reset();
+  dtermFilter.reset();
+  dtermFilter2.reset();
+  ftermFilter.reset();
 }
 
 void FAST_CODE_ATTR Pid::resetIterm()
@@ -24,75 +52,164 @@ void FAST_CODE_ATTR Pid::resetIterm()
   iTerm = iReset;
 }
 
-float FAST_CODE_ATTR Pid::update(float setpoint, float measurement)
+float FAST_CODE_ATTR Pid::update(
+    float setpoint,
+    float measurement)
 {
+  if (!_valid ||
+      !std::isfinite(setpoint) ||
+      !std::isfinite(measurement) ||
+      !std::isfinite(rate) ||
+      !std::isfinite(dt) ||
+      rate <= 0.0f ||
+      dt <= 0.0f ||
+      !std::isfinite(Kp) ||
+      !std::isfinite(Ki) ||
+      !std::isfinite(Kd) ||
+      !std::isfinite(Kf) ||
+      !std::isfinite(pScale) ||
+      !std::isfinite(iScale) ||
+      !std::isfinite(dScale) ||
+      !std::isfinite(fScale) ||
+      !std::isfinite(iLimitLow) ||
+      !std::isfinite(iLimitHigh) ||
+      !std::isfinite(oLimitLow) ||
+      !std::isfinite(oLimitHigh) ||
+      iLimitLow > iLimitHigh ||
+      oLimitLow > oLimitHigh)
+  {
+    _valid = false;
+    return 0.0f;
+  }
+
+  if (!_historyReady)
+  {
+    prevMeasurement = measurement;
+    prevSetpoint = setpoint;
+    prevError = setpoint - measurement;
+
+    _historyReady = true;
+  }
+
   error = setpoint - measurement;
 
-  // P-term
+  if (!std::isfinite(error))
+  {
+    _valid = false;
+    return 0.0f;
+  }
+
   pTerm = Kp * error * pScale;
   pTerm = ptermFilter.update(pTerm);
 
-  // I-term
   iTermError = error;
-  if (Ki > 0.f && iScale > 0.f)
+
+  if (Ki > 0.0f && iScale > 0.0f)
   {
     if (!outputSaturated)
     {
-      // I-term relax
       if (itermRelax)
       {
-        const bool increasing = (iTerm > 0 && iTermError > 0) || (iTerm < 0 && iTermError < 0);
-        const bool incrementOnly = itermRelax == ITERM_RELAX_RP_INC || itermRelax == ITERM_RELAX_RPY_INC;
-        itermRelaxBase = setpoint - itermRelaxFilter.update(setpoint);
-        itermRelaxFactor = std::max(0.0f, 1.0f - std::abs(Utils::toDeg(itermRelaxBase)) * 0.025f);
-        if (!incrementOnly || increasing) iTermError *= itermRelaxFactor;
+        const bool increasing =
+            (iTerm > 0.0f && iTermError > 0.0f) ||
+            (iTerm < 0.0f && iTermError < 0.0f);
+
+        const bool incrementOnly =
+            itermRelax == ITERM_RELAX_RP_INC ||
+            itermRelax == ITERM_RELAX_RPY_INC;
+
+        itermRelaxBase =
+            setpoint - itermRelaxFilter.update(setpoint);
+
+        itermRelaxFactor =
+            std::max(
+                0.0f,
+                1.0f -
+                    std::abs(Utils::toDeg(itermRelaxBase)) *
+                        0.025f);
+
+        if (!incrementOnly || increasing)
+        {
+          iTermError *= itermRelaxFactor;
+        }
       }
-      iTerm += Ki * iScale * iTermError * dt;
-      iTerm = std::clamp(iTerm, iLimitLow, iLimitHigh);
+
+      const float nextIntegral =
+          iTerm + Ki * iScale * iTermError * dt;
+
+      if (!std::isfinite(nextIntegral))
+      {
+        _valid = false;
+        return 0.0f;
+      }
+
+      iTerm = std::clamp(
+          nextIntegral,
+          iLimitLow,
+          iLimitHigh);
     }
   }
   else
   {
-    iTerm = 0; // zero integral
+    iTerm = 0.0f;
   }
 
-  // D-term
-  if (Kd > 0.f && dScale > 0.f)
+  if (Kd > 0.0f && dScale > 0.0f)
   {
-    // dTerm = (Kd * dScale * (((error - prevError) * dGamma) + (prevMeasurement - measure) * (1.f - dGamma)) / dt);
-    dTerm = Kd * dScale * ((prevMeasurement - measurement) * rate);
+    dTerm =
+        Kd * dScale *
+        ((prevMeasurement - measurement) * rate);
+
     dTerm = dtermNotchFilter.update(dTerm);
     dTerm = dtermFilter.update(dTerm);
     dTerm = dtermFilter2.update(dTerm);
   }
   else
   {
-    dTerm = 0;
+    dTerm = 0.0f;
   }
 
-  // F-term
-  if (Kf > 0.f && fScale > 0.f)
+  if (Kf > 0.0f && fScale > 0.0f)
   {
     if (ftermDerivative)
     {
-      fTerm = Kf * fScale * (setpoint - prevSetpoint) * rate;
+      fTerm =
+          Kf * fScale *
+          (setpoint - prevSetpoint) * rate;
     }
     else
     {
       fTerm = Kf * fScale * setpoint;
     }
+
     fTerm = ftermFilter.update(fTerm);
   }
   else
   {
-    fTerm = 0;
+    fTerm = 0.0f;
+  }
+
+  const float output =
+      pTerm + iTerm + dTerm + fTerm;
+
+  if (!std::isfinite(pTerm) ||
+      !std::isfinite(iTerm) ||
+      !std::isfinite(dTerm) ||
+      !std::isfinite(fTerm) ||
+      !std::isfinite(output))
+  {
+    _valid = false;
+    return 0.0f;
   }
 
   prevMeasurement = measurement;
   prevError = error;
   prevSetpoint = setpoint;
 
-  return std::clamp(pTerm + iTerm + dTerm + fTerm, oLimitLow, oLimitHigh);
+  return std::clamp(
+      output,
+      oLimitLow,
+      oLimitHigh);
 }
 
 } // namespace Espfc::Control

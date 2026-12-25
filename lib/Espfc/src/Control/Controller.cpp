@@ -3,6 +3,7 @@
 #include "Hal/Time.hpp"
 #include "Utils/Math.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace Espfc::Control {
 
@@ -71,6 +72,40 @@ int FAST_CODE_ATTR Controller::update()
         innerLoop();
         break;
     }
+  }
+
+  for (size_t axis = 0; axis < AXIS_COUNT_RPY; ++axis)
+  {
+    if (!_model.state.innerPid[axis].valid() ||
+        !std::isfinite(_model.state.output.ch[axis]))
+    {
+      return 0;
+    }
+  }
+
+  if (_model.isModeActive(MODE_ANGLE))
+  {
+    for (size_t axis = 0; axis < AXIS_COUNT_RP; ++axis)
+    {
+      if (!_model.state.outerPid[axis].valid() ||
+          !std::isfinite(
+              _model.state.setpoint.rate[axis]))
+      {
+        return 0;
+      }
+    }
+  }
+
+  if (_model.isModeActive(MODE_ALTHOLD) &&
+      !_model.state.innerPid[AXIS_THRUST].valid())
+  {
+    return 0;
+  }
+
+  if (!std::isfinite(
+          _model.state.output.ch[AXIS_THRUST]))
+  {
+    return 0;
   }
 
   if (_model.config.debug.mode == DEBUG_PIDLOOP)

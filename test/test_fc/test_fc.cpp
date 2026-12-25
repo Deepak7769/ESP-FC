@@ -1116,6 +1116,268 @@ void test_angle_requires_switch_cycle_after_loss()
       model.isModeActive(MODE_ANGLE));
 }
 
+void test_pid_zero_rate_invalid()
+{
+  Control::Pid pid;
+
+  pid.rate = 0.0f;
+  pid.begin();
+
+  TEST_ASSERT_FALSE(pid.valid());
+
+  TEST_ASSERT_EQUAL_FLOAT(
+      0.0f,
+      pid.update(1.0f, 0.0f));
+}
+
+void test_pid_negative_rate_invalid()
+{
+  Control::Pid pid;
+
+  pid.rate = -1000.0f;
+  pid.begin();
+
+  TEST_ASSERT_FALSE(pid.valid());
+}
+
+void test_pid_first_measurement_no_derivative_kick()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.Kp = 0.0f;
+  pid.Ki = 0.0f;
+  pid.Kd = 0.01f;
+
+  pid.begin();
+
+  pid.update(0.0f, 2.0f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.00001f,
+      0.0f,
+      pid.dTerm);
+
+  TEST_ASSERT_TRUE(pid.valid());
+}
+
+void test_pid_first_setpoint_no_feedforward_kick()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.Kf = 0.01f;
+  pid.ftermDerivative = true;
+
+  pid.begin();
+
+  pid.update(2.0f, 0.0f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.00001f,
+      0.0f,
+      pid.fTerm);
+}
+
+void test_pid_derivative_on_measurement()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.Kp = 0.0f;
+  pid.Ki = 0.0f;
+  pid.Kd = 0.001f;
+
+  pid.begin();
+
+  pid.update(0.0f, 1.0f);
+  pid.update(0.0f, 1.1f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      -0.1f,
+      pid.dTerm);
+}
+
+void test_pid_setpoint_step_no_d_kick()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.Kd = 0.01f;
+
+  pid.begin();
+
+  pid.update(0.0f, 1.0f);
+  pid.update(3.0f, 1.0f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.00001f,
+      0.0f,
+      pid.dTerm);
+}
+
+void test_pid_reset_history()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.Kd = 0.01f;
+
+  pid.begin();
+
+  pid.update(0.0f, 1.0f);
+  pid.update(0.0f, 2.0f);
+
+  pid.resetHistory();
+
+  pid.update(0.0f, 5.0f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.00001f,
+      0.0f,
+      pid.dTerm);
+}
+
+void test_pid_nan_measurement_rejected()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.begin();
+
+  const float output =
+      pid.update(
+          0.0f,
+          std::numeric_limits<float>::quiet_NaN());
+
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, output);
+  TEST_ASSERT_FALSE(pid.valid());
+}
+
+void test_pid_infinite_setpoint_rejected()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.begin();
+
+  const float output =
+      pid.update(
+          std::numeric_limits<float>::infinity(),
+          0.0f);
+
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, output);
+  TEST_ASSERT_FALSE(pid.valid());
+}
+
+void test_pid_invalid_limits_rejected()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.oLimitLow = 1.0f;
+  pid.oLimitHigh = -1.0f;
+
+  pid.begin();
+  pid.update(1.0f, 0.0f);
+
+  TEST_ASSERT_FALSE(pid.valid());
+}
+
+void test_pid_saturation_stops_integration()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.Ki = 1.0f;
+
+  pid.begin();
+
+  pid.iTerm = 0.1f;
+  pid.outputSaturated = true;
+
+  pid.update(1.0f, 0.0f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.00001f,
+      0.1f,
+      pid.iTerm);
+}
+
+void test_pid_integral_clamping()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.Ki = 10.0f;
+
+  pid.iLimitLow = -0.2f;
+  pid.iLimitHigh = 0.2f;
+
+  pid.begin();
+
+  for (int i = 0; i < 1000; ++i)
+  {
+    pid.update(1.0f, 0.0f);
+  }
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.00001f,
+      0.2f,
+      pid.iTerm);
+}
+
+void test_pid_fault_requires_reinitialization()
+{
+  Control::Pid pid;
+
+  pid.rate = 1000.0f;
+  pid.begin();
+
+  pid.update(
+      std::numeric_limits<float>::quiet_NaN(),
+      0.0f);
+
+  TEST_ASSERT_FALSE(pid.valid());
+
+  pid.update(0.0f, 0.0f);
+
+  TEST_ASSERT_FALSE(pid.valid());
+
+  pid.begin();
+
+  TEST_ASSERT_TRUE(pid.valid());
+}
+
+void test_controller_invalid_gyro_measurement()
+{
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(0UL);
+
+  Model model;
+
+  model.state.gyro.clock = 1000;
+  model.config.gyro.dlpf = GYRO_DLPF_256;
+  model.config.loopSync = 1;
+  model.config.mixerSync = 1;
+  model.config.mixer.type = FC_MIXER_QUADX;
+
+  model.begin();
+
+  Controller controller(model);
+
+  controller.begin();
+
+  model.state.gyro.adc[AXIS_ROLL] =
+      std::numeric_limits<float>::quiet_NaN();
+
+  TEST_ASSERT_EQUAL_INT(0, controller.update());
+
+  TEST_ASSERT_FALSE(
+      model.state.innerPid[AXIS_ROLL].valid());
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
@@ -1129,6 +1391,21 @@ int main(int argc, char** argv)
   RUN_TEST(test_angle_activation_rejects_stale_attitude);
   RUN_TEST(test_angle_activation_accepts_fresh_attitude);
   RUN_TEST(test_angle_requires_switch_cycle_after_loss);
+
+  RUN_TEST(test_pid_zero_rate_invalid);
+  RUN_TEST(test_pid_negative_rate_invalid);
+  RUN_TEST(test_pid_first_measurement_no_derivative_kick);
+  RUN_TEST(test_pid_first_setpoint_no_feedforward_kick);
+  RUN_TEST(test_pid_derivative_on_measurement);
+  RUN_TEST(test_pid_setpoint_step_no_d_kick);
+  RUN_TEST(test_pid_reset_history);
+  RUN_TEST(test_pid_nan_measurement_rejected);
+  RUN_TEST(test_pid_infinite_setpoint_rejected);
+  RUN_TEST(test_pid_invalid_limits_rejected);
+  RUN_TEST(test_pid_saturation_stops_integration);
+  RUN_TEST(test_pid_integral_clamping);
+  RUN_TEST(test_pid_fault_requires_reinitialization);
+  RUN_TEST(test_controller_invalid_gyro_measurement);
   RUN_TEST(test_actuator_blocks_stale_gyro_sample);
   RUN_TEST(test_actuator_blocks_stale_control);
   RUN_TEST(test_actuator_blocks_zero_control_period);

@@ -46,6 +46,12 @@ public:
   void begin();
   float update(float setpoint, float measure);
   void resetIterm();
+  void resetHistory();
+
+  bool valid() const
+  {
+    return _valid;
+  }
 
   float rate;
   float dt;
@@ -90,6 +96,10 @@ public:
   int8_t itermRelax;
   float itermRelaxFactor;
   float itermRelaxBase;
+
+private:
+  bool _historyReady = false;
+  bool _valid = true;
 };
 
 } // namespace Control

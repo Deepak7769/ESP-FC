@@ -116,11 +116,21 @@ int FAST_CODE_ATTR Espfc::update(bool externalTrigger, uint32_t notifications)
 
     if (controlValid)
     {
-      _controller.update();
+      const bool controllerValid =
+          _controller.update() == 1;
 
       const uint32_t now = micros();
 
+      if (!controllerValid)
+      {
+        health.fault = true;
+        health.valid = false;
+
+        _model.setRebootRequired();
+      }
+
       const bool controlAccepted =
+          controllerValid &&
           health.acceptControl(
               now,
               state.loopTimer.interval,
