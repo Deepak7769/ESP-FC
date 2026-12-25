@@ -971,15 +971,74 @@ static void pushSbusFrame(MockSerialStream& serial, uint16_t rawVal, uint8_t fla
   }
 }
 
-static void setupSbusInput(Model& model, MockSerialStream& serial, Input& input)
+static void setupSerialInput(Model& model, MockSerialStream& serial, Input& input, SerialRXProvider provider)
 {
   model.config.featureMask |= Espfc::FEATURE_RX_SERIAL;
-  model.config.input.serialRxProvider = SERIALRX_SBUS;
+  model.config.input.serialRxProvider = provider;
   model.config.serial[SERIAL_UART_0].functionMask = SERIAL_FUNCTION_RX_SERIAL;
   model.state.serial[SERIAL_UART_0].stream = &serial;
   model.state.input.timer.rate = 500;
   model.state.loopTimer.rate = 500;
   input.begin();
+}
+
+void test_input_crsf_link_stats_do_not_refresh_commands()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  MockSerialStream serial;
+  TelemetryManager telemetry(model);
+  Input input(model, telemetry);
+  model.config.failsafe.delay = 4;
+  setupSerialInput(model, serial, input, SERIALRX_CRSF);
+  model.updateModes(1 << MODE_ARMED);
+
+  uint32_t now = 0;
+  auto receive = [&](const CrsfMessage& frame) {
+    now += 10000;
+    When(Method(ArduinoFake(), micros)).AlwaysReturn(now);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&frame);
+    serial.rx.insert(serial.rx.end(), bytes, bytes + frame.size + 2);
+    input.update();
+  };
+
+  CrsfData channels{};
+  channels.chan0 = channels.chan1 = channels.chan3 = 992;
+  channels.chan2 = 172;
+  CrsfMessage rc{};
+  Crsf::encodeRcData(rc, channels);
+  for (int i = 0; i < 6; i++) receive(rc);
+  const uint32_t lastCommand = now;
+  TEST_ASSERT_EQUAL_UINT32(lastCommand, model.state.input.signalTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_IDLE, model.state.failsafe.phase);
+  TEST_ASSERT_TRUE(model.isModeActive(MODE_ARMED));
+
+  CrsfMessage stats{};
+  stats.prepare(CRSF_FRAMETYPE_LINK_STATISTICS);
+  for (size_t i = 0; i < sizeof(CrsfLinkStats); i++) stats.writeU8(0);
+  stats.finalize();
+
+  // The UART stays busy while pilot commands stop.
+  for (int i = 0; i < 19; i++) receive(stats);
+  TEST_ASSERT_EQUAL_UINT32(lastCommand, model.state.input.signalTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_IDLE, model.state.failsafe.phase);
+  receive(stats);
+  TEST_ASSERT_EQUAL_UINT32(200000, model.state.input.lossTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_RX_LOSS_DETECTED, model.state.failsafe.phase);
+  TEST_ASSERT_TRUE(model.isModeActive(MODE_ARMED));
+
+  for (int i = 0; i < 21; i++) receive(stats);
+  TEST_ASSERT_EQUAL_UINT32(lastCommand, model.state.input.signalTime);
+  TEST_ASSERT_EQUAL_UINT32(410000, model.state.input.lossTime);
+  TEST_ASSERT_TRUE(model.state.input.rxFailSafe);
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+
+  receive(rc);
+  TEST_ASSERT_EQUAL_UINT32(now, model.state.input.signalTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_IDLE, model.state.failsafe.phase);
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
 }
 
 void test_input_sbus_signal_loss_triggers_failsafe()
@@ -993,7 +1052,7 @@ void test_input_sbus_signal_loss_triggers_failsafe()
   Input input(model, telemetry);
 
   model.config.failsafe.delay = 4; // 400 ms stage 2 timeout
-  setupSbusInput(model, serial, input);
+  setupSerialInput(model, serial, input, SERIALRX_SBUS);
   model.updateModes(1 << MODE_ARMED);
 
   // Send valid SBUS frames every 10 ms to settle frameCount >= 5 and signalTime
@@ -1072,7 +1131,7 @@ void test_input_sbus_signal_loss_keeps_last_channels()
   TelemetryManager telemetry(model);
   Input input(model, telemetry);
 
-  setupSbusInput(model, serial, input);
+  setupSerialInput(model, serial, input, SERIALRX_SBUS);
 
   // Send 6 valid frames with rawVal=1312 -> convert(1312) = 1700 us
   uint32_t now = 0;
@@ -1112,7 +1171,7 @@ void test_input_sbus_signal_loss_keeps_frame_rate_and_recovers()
   Input input(model, telemetry);
 
   model.config.failsafe.delay = 5; // 500 ms
-  setupSbusInput(model, serial, input);
+  setupSerialInput(model, serial, input, SERIALRX_SBUS);
 
   // Converge frameDelta to 10000 us (100 Hz)
   uint32_t now = 0;
@@ -1182,6 +1241,7 @@ int main(int argc, char** argv)
   RUN_TEST(test_crsf_decode_msp_continuation_after_complete);
   RUN_TEST(test_input_crsf_rc_short_frame_ignored);
   RUN_TEST(test_input_ibus_rc_valid);
+  RUN_TEST(test_input_crsf_link_stats_do_not_refresh_commands);
   RUN_TEST(test_input_sbus_signal_loss_triggers_failsafe);
   RUN_TEST(test_input_sbus_signal_loss_keeps_last_channels);
   RUN_TEST(test_input_sbus_signal_loss_keeps_frame_rate_and_recovers);
