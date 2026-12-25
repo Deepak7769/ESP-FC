@@ -12,13 +12,15 @@ FilterConfig FAST_CODE_ATTR FilterConfig::sanitize(int rate) const
 {
   if (rate <= 0 ||
       type < FILTER_PT1 ||
-      type >= FILTER_NONE)
+      type > FILTER_NONE)
   {
     return FilterConfig(FILTER_NONE, 0, 0);
   }
 
   const int maxFrequency =
-      std::min(32767, static_cast<int>(rate * 0.49f));
+      std::min(
+          32767,
+          static_cast<int>(rate * 0.49f));
 
   if (maxFrequency <= 0)
   {
@@ -26,7 +28,10 @@ FilterConfig FAST_CODE_ATTR FilterConfig::sanitize(int rate) const
   }
 
   const int16_t f = static_cast<int16_t>(
-      std::clamp(static_cast<int>(freq), 0, maxFrequency));
+      std::clamp(
+          static_cast<int>(freq),
+          0,
+          maxFrequency));
 
   const int16_t c = static_cast<int16_t>(
       std::clamp(
@@ -39,9 +44,11 @@ FilterConfig FAST_CODE_ATTR FilterConfig::sanitize(int rate) const
       type == FILTER_NOTCH_DF1 ||
       type == FILTER_BPF;
 
-  if (f <= 0 || (notch && c <= 0))
+  if (type == FILTER_NONE ||
+      f <= 0 ||
+      (notch && c <= 0))
   {
-    return FilterConfig(FILTER_NONE, 0, 0);
+    return FilterConfig(FILTER_NONE, f, c);
   }
 
   return FilterConfig(

@@ -871,6 +871,11 @@ void test_pid_update_d()
   gain(pid, 0, 0, 0.1f, 0);
   pid.begin();
 
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      pid.update(0.0f, 0.0f));
+
   float result1 = pid.update(0.0f, -0.05f);
 
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.05f, pid.error);
@@ -898,6 +903,11 @@ void test_pid_update_f()
   ensure(pid);
   gain(pid, 0, 0, 0, 0.1f);
   pid.begin();
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      pid.update(0.0f, 0.0f));
 
   float result1 = pid.update(-0.05f, 0.0f);
 
@@ -927,6 +937,11 @@ void test_pid_update_sum()
   gain(pid, 1, 100, 0.1f, 0.01f);
   pid.begin();
 
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      pid.update(0.0f, 0.0f));
+
   float result = pid.update(0.1f, 0.f);
 
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.1f, pid.error);
@@ -944,6 +959,11 @@ void test_pid_update_sum_limit()
   ensure(pid);
   gain(pid, 1, 100, 0.01f, 0.01f);
   pid.begin();
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      pid.update(0.0f, 0.0f));
 
   float result = pid.update(0.5f, 0.f);
 
