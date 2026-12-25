@@ -1,6 +1,7 @@
 
 #include "Mixer.hpp"
 #include "Hal/FastCode.hpp"
+#include "Hal/Time.hpp"
 #include "Output/Mixers.hpp"
 #include <algorithm>
 #include <platform.h>
@@ -93,11 +94,18 @@ int Mixer::begin()
 
 int FAST_CODE_ATTR Mixer::update()
 {
-  if (_model.state.gyro.health.fault)
-{
-  writeSafeOutput();
-  return 0;
-}
+  auto& health = _model.state.gyro.health;
+
+  if (!health.permitOutput(
+          micros(),
+          _model.state.loopTimer.interval,
+          _model.isModeActive(MODE_ARMED)))
+  {
+    Utils::GyroHealth::add(health.rejected);
+    writeSafeOutput();
+    return 0;
+  }
+
   uint32_t startTime = micros();
 
   float outputs[OUTPUT_CHANNELS];
@@ -106,6 +114,10 @@ int FAST_CODE_ATTR Mixer::update()
   readTelemetry();
   updateMixer(mixer, outputs);
   writeOutput(mixer, outputs);
+  if (health.fault)
+  {
+    return 0;
+  }
 
   if (_model.config.debug.mode == DEBUG_PIDLOOP)
   {
@@ -280,6 +292,18 @@ void FAST_CODE_ATTR Mixer::writeOutput(const MixerConfig& mixer, float* out)
             lrintf(Utils::map(v, -1.f, 1.f, _model.state.mixer.minThrottle, _model.state.mixer.maxThrottle));
       }
     }
+  }
+
+  auto& health = _model.state.gyro.health;
+
+  if (!health.permitOutput(
+          micros(),
+          _model.state.loopTimer.interval,
+          _model.isModeActive(MODE_ARMED)))
+  {
+    Utils::GyroHealth::add(health.rejected);
+    writeSafeOutput();
+    return;
   }
 
   for (size_t i = 0; i < OUTPUT_CHANNELS; i++)

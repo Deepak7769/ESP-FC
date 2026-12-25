@@ -110,6 +110,7 @@ int FAST_CODE_ATTR Espfc::update(bool externalTrigger, uint32_t notifications)
   if (loopDue)
   {
     const bool mixerDue = state.mixer.timer.syncTo(state.loopTimer);
+
     const bool controlValid =
         gyroValid && !health.fault && _sensor.preLoop();
 
@@ -119,27 +120,57 @@ int FAST_CODE_ATTR Espfc::update(bool externalTrigger, uint32_t notifications)
 
       const uint32_t now = micros();
 
-      health.used(now);
+      const bool controlAccepted =
+          health.acceptControl(
+              now,
+              state.loopTimer.interval,
+              _model.isModeActive(MODE_ARMED));
 
-      const uint32_t minimumSpacing = state.loopTimer.interval / 2;
-
-      const bool spacingReady =
-          !_mixerStarted ||
-          uint32_t(now - _lastMixerTime) > minimumSpacing;
-
-      if (mixerDue && spacingReady)
+      if (controlAccepted)
       {
-        _lastMixerTime = now;
-        _mixerStarted = true;
-        _mixer.update();
-      }
+        const uint32_t minimumSpacing =
+            state.loopTimer.interval / 2;
 
-      if (spacingReady)
+        const bool spacingReady =
+            !_mixerStarted ||
+            uint32_t(now - _lastMixerTime) > minimumSpacing;
+
+        if (mixerDue && spacingReady)
+        {
+          _lastMixerTime = now;
+          _mixerStarted = true;
+
+          _mixer.update();
+
+          if (health.fault)
+          {
+            handleGyroFault();
+          }
+        }
+
+        if (spacingReady && !health.fault)
+        {
+          _blackbox.update();
+        }
+
+        if (!health.fault)
+        {
+          _sensor.postLoop();
+        }
+      }
+      else
       {
-        _blackbox.update();
-      }
+        Utils::GyroHealth::add(health.rejected);
 
-      _sensor.postLoop();
+        if (health.fault)
+        {
+          handleGyroFault();
+        }
+        else if (!_model.isModeActive(MODE_ARMED))
+        {
+          _mixer.writeSafeOutput();
+        }
+      }
     }
     else
     {

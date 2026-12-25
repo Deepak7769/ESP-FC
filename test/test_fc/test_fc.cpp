@@ -446,8 +446,12 @@ void test_actuator_arming_gyro_motor_calbration()
 
 static void setHealthyTestGyro(Model& model)
 {
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(1100UL);
+
   model.state.gyro.present = true;
   model.config.gyro.dev = GYRO_AUTO;
+
+  model.state.loopTimer.setInterval(2000);
 
   auto& health = model.state.gyro.health;
 
@@ -699,9 +703,245 @@ void test_mixer_safe_output_ignores_motor_test()
   }
 }
 
+void test_actuator_blocks_stale_gyro_sample()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+
+  model.config.output.protocol = Hal::ESC_PROTOCOL_PWM;
+
+  model.state.gyro.health.used(6500);
+
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(7000UL);
+
+  Actuator actuator(model);
+
+  actuator.begin();
+  actuator.updateArmingDisabled();
+
+  TEST_ASSERT_TRUE(
+      model.getArmingDisabled(ARMING_DISABLED_NO_GYRO));
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_ARMED));
+
+  TEST_ASSERT_FALSE(model.state.gyro.health.fault);
+}
+
+void test_actuator_blocks_stale_control()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+
+  model.config.output.protocol = Hal::ESC_PROTOCOL_PWM;
+
+  model.state.gyro.health.observe(
+      true,
+      6500,
+      2000,
+      false);
+
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(7000UL);
+
+  Actuator actuator(model);
+
+  actuator.begin();
+  actuator.updateArmingDisabled();
+
+  TEST_ASSERT_TRUE(
+      model.getArmingDisabled(ARMING_DISABLED_NO_GYRO));
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_ARMED));
+}
+
+void test_actuator_blocks_zero_control_period()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+
+  model.config.output.protocol = Hal::ESC_PROTOCOL_PWM;
+  model.state.loopTimer.interval = 0;
+
+  Actuator actuator(model);
+
+  actuator.begin();
+  actuator.updateArmingDisabled();
+
+  TEST_ASSERT_TRUE(
+      model.getArmingDisabled(ARMING_DISABLED_NO_GYRO));
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_ARMED));
+}
+
+void test_actuator_fresh_control_clears_gyro_inhibit()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+
+  model.config.output.protocol = Hal::ESC_PROTOCOL_PWM;
+
+  Actuator actuator(model);
+
+  actuator.begin();
+
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(7000UL);
+
+  actuator.updateArmingDisabled();
+
+  TEST_ASSERT_TRUE(
+      model.getArmingDisabled(ARMING_DISABLED_NO_GYRO));
+
+  auto& health = model.state.gyro.health;
+
+  health.observe(true, 7100, 2000, false);
+
+  TEST_ASSERT_TRUE(
+      health.acceptControl(7200, 2000, false));
+
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(7300UL);
+
+  actuator.updateArmingDisabled();
+
+  TEST_ASSERT_FALSE(
+      model.getArmingDisabled(ARMING_DISABLED_NO_GYRO));
+
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+}
+
+void test_mixer_rejects_stale_armed_control()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+
+  model.config.output.minCommand = 1000;
+  model.config.output.protocol = Hal::ESC_PROTOCOL_PWM;
+
+  model.updateModes(1u << MODE_ARMED);
+
+  for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
+  {
+    model.config.output.channel[i].servo = false;
+
+    model.state.output.disarmed[i] = 1700;
+    model.state.output.us[i] = 1700;
+  }
+
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(7000UL);
+
+  Output::Mixer mixer(model);
+
+  TEST_ASSERT_EQUAL_INT(0, mixer.update());
+
+  TEST_ASSERT_TRUE(model.state.gyro.health.fault);
+
+  TEST_ASSERT_EQUAL_UINT32(
+      1,
+      model.state.gyro.health.rejected);
+
+  for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
+  {
+    TEST_ASSERT_EQUAL_INT16(
+        1000,
+        model.state.output.us[i]);
+
+    TEST_ASSERT_EQUAL_INT16(
+        1000,
+        model.state.output.disarmed[i]);
+  }
+}
+
+void test_mixer_final_write_rejects_stale_control()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+
+  model.config.output.minCommand = 1000;
+
+  model.updateModes(1u << MODE_ARMED);
+
+  for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
+  {
+    model.config.output.channel[i].servo = false;
+    model.state.output.disarmed[i] = 1800;
+    model.state.output.us[i] = 1800;
+  }
+
+  float outputs[OUTPUT_CHANNELS] = {};
+
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(7000UL);
+
+  Output::Mixer mixer(model);
+
+  mixer.writeOutput(
+      model.state.currentMixer,
+      outputs);
+
+  TEST_ASSERT_TRUE(model.state.gyro.health.fault);
+
+  TEST_ASSERT_EQUAL_UINT32(
+      1,
+      model.state.gyro.health.rejected);
+
+  for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
+  {
+    TEST_ASSERT_EQUAL_INT16(
+        1000,
+        model.state.output.us[i]);
+
+    TEST_ASSERT_EQUAL_INT16(
+        1000,
+        model.state.output.disarmed[i]);
+  }
+}
+
+void test_mixer_latched_fault_overrides_motor_test()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+
+  model.config.output.minCommand = 1000;
+  model.state.gyro.health.fault = true;
+
+  for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
+  {
+    model.config.output.channel[i].servo = false;
+    model.state.output.disarmed[i] = 1900;
+    model.state.output.us[i] = 1900;
+  }
+
+  Output::Mixer mixer(model);
+
+  TEST_ASSERT_EQUAL_INT(0, mixer.update());
+
+  for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
+  {
+    TEST_ASSERT_EQUAL_INT16(
+        1000,
+        model.state.output.us[i]);
+  }
+
+  TEST_ASSERT_TRUE(model.state.gyro.health.fault);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_actuator_blocks_stale_gyro_sample);
+  RUN_TEST(test_actuator_blocks_stale_control);
+  RUN_TEST(test_actuator_blocks_zero_control_period);
+  RUN_TEST(test_actuator_fresh_control_clears_gyro_inhibit);
+  RUN_TEST(test_mixer_rejects_stale_armed_control);
+  RUN_TEST(test_mixer_final_write_rejects_stale_control);
+  RUN_TEST(test_mixer_latched_fault_overrides_motor_test);
   RUN_TEST(test_actuator_blocks_uninitialized_gyro);
 RUN_TEST(test_actuator_blocks_gyro_fault);
 RUN_TEST(test_actuator_preserves_reboot_required);

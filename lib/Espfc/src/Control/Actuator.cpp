@@ -88,16 +88,19 @@ void Actuator::updateArmingDisabled()
   int errors = _model.state.i2cErrorDelta;
   _model.state.i2cErrorDelta = 0;
 
- const auto& gyro = _model.state.gyro;
+  const auto& gyro = _model.state.gyro;
 
-const bool gyroUnavailable =
-    !_model.gyroActive() ||
-    !gyro.health.ready() ||
-    errors != 0;
+  const bool gyroUnavailable =
+      !_model.gyroActive() ||
+      !gyro.health.ready() ||
+      !gyro.health.readyAt(
+          micros(),
+          _model.state.loopTimer.interval) ||
+      errors != 0;
 
-_model.setArmingDisabled(
-    ARMING_DISABLED_NO_GYRO,
-    gyroUnavailable);
+  _model.setArmingDisabled(
+      ARMING_DISABLED_NO_GYRO,
+      gyroUnavailable);
   _model.setArmingDisabled(ARMING_DISABLED_FAILSAFE, _model.state.failsafe.phase != FC_FAILSAFE_IDLE);
   _model.setArmingDisabled(ARMING_DISABLED_RX_FAILSAFE, _model.state.input.rxLoss || _model.state.input.rxFailSafe);
   _model.setArmingDisabled(ARMING_DISABLED_THROTTLE, !_model.isThrottleLow());
@@ -179,9 +182,11 @@ bool Actuator::canActivateMode(FlightMode mode)
   switch (mode)
   {
     case MODE_ARMED:
-  return !_model.armingDisabled() &&
-         _model.isThrottleLow() &&
-         _model.state.gyro.health.ready();
+      return !_model.armingDisabled() &&
+             _model.isThrottleLow() &&
+             _model.state.gyro.health.readyAt(
+                 micros(),
+                 _model.state.loopTimer.interval);
     case MODE_ANGLE:
       return _model.accelActive();
     case MODE_AIRMODE:

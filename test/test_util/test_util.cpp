@@ -998,9 +998,275 @@ void test_sma_sixteen_sample_window()
   TEST_ASSERT_EQUAL_FLOAT(16.0f, sma.update(16.0f));
 }
 
+void test_gyro_deadline_boundary()
+{
+  TEST_ASSERT_TRUE(
+      GyroHealth::withinDeadline(3999, 1000, 1000));
+
+  TEST_ASSERT_FALSE(
+      GyroHealth::withinDeadline(4000, 1000, 1000));
+
+  TEST_ASSERT_FALSE(
+      GyroHealth::withinDeadline(4001, 1000, 1000));
+}
+
+void test_gyro_deadline_zero_period()
+{
+  TEST_ASSERT_FALSE(
+      GyroHealth::withinDeadline(1000, 1000, 0));
+}
+
+void test_gyro_deadline_overflow_period()
+{
+  TEST_ASSERT_FALSE(
+      GyroHealth::withinDeadline(
+          1000,
+          1000,
+          UINT32_MAX));
+}
+
+void test_gyro_deadline_rollover()
+{
+  const uint32_t start = 0xfffffff0u;
+
+  TEST_ASSERT_TRUE(
+      GyroHealth::withinDeadline(
+          start + 2999u,
+          start,
+          1000));
+
+  TEST_ASSERT_FALSE(
+      GyroHealth::withinDeadline(
+          start + 3000u,
+          start,
+          1000));
+}
+
+void test_gyro_ready_at_fresh()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+  h.used(1100);
+
+  TEST_ASSERT_TRUE(h.readyAt(1200, 1000));
+  TEST_ASSERT_TRUE(h.readyAt(3999, 1000));
+}
+
+void test_gyro_ready_at_stale_sample()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+  h.used(3000);
+
+  TEST_ASSERT_FALSE(h.readyAt(4000, 1000));
+
+  TEST_ASSERT_FALSE(h.fault);
+}
+
+void test_gyro_ready_at_stale_control()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+  h.used(1000);
+
+  h.observe(true, 3500, 1000, false);
+
+  TEST_ASSERT_FALSE(h.readyAt(4000, 1000));
+
+  TEST_ASSERT_FALSE(h.fault);
+}
+
+void test_gyro_accept_first_disarmed_control()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+
+  TEST_ASSERT_TRUE(
+      h.acceptControl(1100, 1000, false));
+
+  TEST_ASSERT_TRUE(h.controlled);
+  TEST_ASSERT_EQUAL_UINT32(1100, h.control);
+  TEST_ASSERT_FALSE(h.fault);
+}
+
+void test_gyro_accept_normal_armed_control()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+  h.used(1100);
+
+  h.observe(true, 2000, 1000, true);
+
+  TEST_ASSERT_TRUE(
+      h.acceptControl(2100, 1000, true));
+
+  TEST_ASSERT_EQUAL_UINT32(2100, h.control);
+  TEST_ASSERT_FALSE(h.fault);
+}
+
+void test_gyro_reject_late_pid_completion()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+  h.used(1000);
+
+  h.observe(true, 2000, 1000, true);
+
+  TEST_ASSERT_FALSE(h.fault);
+
+  TEST_ASSERT_FALSE(
+      h.acceptControl(4050, 1000, true));
+
+  TEST_ASSERT_TRUE(h.fault);
+
+  TEST_ASSERT_EQUAL_UINT32(1000, h.control);
+}
+
+void test_gyro_reject_stale_disarmed_control()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+
+  TEST_ASSERT_FALSE(
+      h.acceptControl(4000, 1000, false));
+
+  TEST_ASSERT_FALSE(h.fault);
+  TEST_ASSERT_FALSE(h.controlled);
+}
+
+void test_gyro_disarmed_recovery()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+  h.used(1000);
+
+  TEST_ASSERT_FALSE(h.readyAt(5000, 1000));
+
+  h.observe(true, 5100, 1000, false);
+
+  TEST_ASSERT_TRUE(
+      h.acceptControl(5200, 1000, false));
+
+  TEST_ASSERT_TRUE(h.readyAt(5300, 1000));
+  TEST_ASSERT_FALSE(h.fault);
+}
+
+void test_gyro_output_rejects_stale_sample()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+  h.used(2000);
+
+  TEST_ASSERT_FALSE(
+      h.permitOutput(4000, 1000, true));
+
+  TEST_ASSERT_TRUE(h.fault);
+}
+
+void test_gyro_output_fault_stays_latched()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 1000, false);
+  h.used(1000);
+
+  TEST_ASSERT_FALSE(
+      h.permitOutput(4000, 1000, true));
+
+  h.observe(true, 4100, 1000, false);
+
+  TEST_ASSERT_FALSE(
+      h.acceptControl(4200, 1000, false));
+
+  TEST_ASSERT_FALSE(
+      h.permitOutput(4200, 1000, false));
+
+  TEST_ASSERT_TRUE(h.fault);
+}
+
+void test_gyro_output_allows_disarmed_initialization()
+{
+  GyroHealth h{};
+
+  TEST_ASSERT_TRUE(
+      h.permitOutput(1000, 1000, false));
+
+  TEST_ASSERT_FALSE(h.fault);
+}
+
+void test_gyro_output_rejects_uninitialized_armed_state()
+{
+  GyroHealth h{};
+
+  TEST_ASSERT_FALSE(
+      h.permitOutput(1000, 1000, true));
+
+  TEST_ASSERT_TRUE(h.fault);
+}
+
+void test_gyro_control_rollover()
+{
+  GyroHealth h{};
+
+  const uint32_t start = 0xffffff00u;
+
+  h.configured = true;
+  h.observe(true, start, 1000, false);
+  h.used(start);
+
+  h.observe(true, start + 1000u, 1000, true);
+
+  TEST_ASSERT_TRUE(
+      h.acceptControl(
+          start + 1100u,
+          1000,
+          true));
+
+  TEST_ASSERT_FALSE(h.fault);
+
+  TEST_ASSERT_TRUE(
+      h.readyAt(start + 1200u, 1000));
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_gyro_deadline_boundary);
+  RUN_TEST(test_gyro_deadline_zero_period);
+  RUN_TEST(test_gyro_deadline_overflow_period);
+  RUN_TEST(test_gyro_deadline_rollover);
+  RUN_TEST(test_gyro_ready_at_fresh);
+  RUN_TEST(test_gyro_ready_at_stale_sample);
+  RUN_TEST(test_gyro_ready_at_stale_control);
+  RUN_TEST(test_gyro_accept_first_disarmed_control);
+  RUN_TEST(test_gyro_accept_normal_armed_control);
+  RUN_TEST(test_gyro_reject_late_pid_completion);
+  RUN_TEST(test_gyro_reject_stale_disarmed_control);
+  RUN_TEST(test_gyro_disarmed_recovery);
+  RUN_TEST(test_gyro_output_rejects_stale_sample);
+  RUN_TEST(test_gyro_output_fault_stays_latched);
+  RUN_TEST(test_gyro_output_allows_disarmed_initialization);
+  RUN_TEST(test_gyro_output_rejects_uninitialized_armed_state);
+  RUN_TEST(test_gyro_control_rollover);
   RUN_TEST(test_util_sma_default_window);
   RUN_TEST(test_util_sma_window_slides);
   RUN_TEST(test_util_sma_count_clamped_to_max);
