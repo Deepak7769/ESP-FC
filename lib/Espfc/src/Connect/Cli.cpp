@@ -1557,48 +1557,9 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     s.print("Gyro long gaps: ");
     s.println(timing.gyroLongGaps());
 
-const auto& health = _model.state.gyro.health;
+    const auto& health = _model.state.gyro.health;
 
-s.println();
-s.println("Gyroscope acquisition");
-
-s.print("Gyro configured: ");
-s.println(health.configured ? "YES" : "NO");
-
-s.print("Latest gyro read valid: ");
-s.println(health.valid ? "YES" : "NO");
-
-s.print("Gyro control ready: ");
-s.println(health.ready() ? "YES" : "NO");
-
-s.print("Gyro fault latched: ");
-s.println(health.fault ? "YES" : "NO");
-
-s.print("Successful gyro reads: ");
-s.println(health.good);
-
-s.print("Failed gyro reads: ");
-s.println(health.bad);
-
-s.print("Rejected control cycles: ");
-s.println(health.rejected);
-
-s.print("Accelerometer read failures: ");
-s.println(health.accelErrors);
-
-s.print("Maximum gyro read time (us): ");
-s.println(health.maxReadTime);
-
-s.print("Latest gyro sample age (us): ");
-
-if (health.good)
-{
-  s.println(uint32_t(micros() - health.last));
-}
-else
-{
-  s.println("N/A");
-}
+    printSensorHealth(s, micros());
 
 s.println();
 s.println("Multicore synchronization");
@@ -1982,6 +1943,149 @@ void Cli::printVersion(Stream::Printer& s) const
   s.print(__VERSION__);
   s.print(" std=");
   s.print(__cplusplus);
+}
+
+void Cli::printSensorHealth(
+    Stream::Printer& s,
+    uint32_t now) const
+{
+  const auto& gyro = _model.state.gyro.health;
+  const auto& accel = _model.state.accel.health;
+
+  const uint32_t loopPeriod =
+      _model.state.loopTimer.interval;
+
+  const uint32_t accelPeriod =
+      _model.state.accel.timer.interval;
+
+  s.println();
+  s.println("Gyroscope acquisition");
+
+  s.print("Gyro configured: ");
+  s.println(gyro.configured ? "YES" : "NO");
+
+  s.print("Latest gyro read valid: ");
+  s.println(gyro.valid ? "YES" : "NO");
+
+  s.print("Gyro control ready: ");
+  s.println(
+      gyro.readyAt(now, loopPeriod) ? "YES" : "NO");
+
+  s.print("Gyro fault latched: ");
+  s.println(gyro.fault ? "YES" : "NO");
+
+  s.print("Successful gyro reads: ");
+  s.println(gyro.good);
+
+  s.print("Failed gyro reads: ");
+  s.println(gyro.bad);
+
+  s.print("Rejected control cycles: ");
+  s.println(gyro.rejected);
+
+  s.print("Maximum gyro read time (us): ");
+  s.println(gyro.maxReadTime);
+
+  s.print("Latest gyro sample age (us): ");
+
+  if (gyro.good)
+  {
+    s.println(uint32_t(now - gyro.last));
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.print("Controller age (us): ");
+
+  if (gyro.controlled)
+  {
+    s.println(uint32_t(now - gyro.control));
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.print("Controller deadline (us): ");
+
+  if (loopPeriod &&
+      loopPeriod <= UINT32_MAX /
+          Utils::GyroHealth::DEADLINE_PERIODS)
+  {
+    s.println(
+        loopPeriod *
+        Utils::GyroHealth::DEADLINE_PERIODS);
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.println();
+  s.println("Accelerometer acquisition");
+
+  s.print("Accelerometer active: ");
+  s.println(_model.accelActive() ? "YES" : "NO");
+
+  s.print("Latest accelerometer read valid: ");
+  s.println(accel.valid ? "YES" : "NO");
+
+  s.print("Successful accelerometer reads: ");
+  s.println(accel.good);
+
+  s.print("Accelerometer read failures: ");
+  s.println(accel.bad);
+
+  s.print("Consecutive accelerometer failures: ");
+  s.println(accel.consecutiveErrors);
+
+  s.print("Invalid acceleration samples: ");
+  s.println(accel.invalidSamples);
+
+  s.print("Accelerometer age (us): ");
+
+  if (accel.good)
+  {
+    s.println(uint32_t(now - accel.last));
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.print("Accelerometer deadline (us): ");
+
+  if (accelPeriod &&
+      accelPeriod <= UINT32_MAX /
+          Utils::AccelHealth::MAX_AGE_PERIODS)
+  {
+    s.println(
+        accelPeriod *
+        Utils::AccelHealth::MAX_AGE_PERIODS);
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.print("Fusion sample age (us): ");
+
+  if (accel.fused)
+  {
+    s.println(uint32_t(now - accel.lastFusion));
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.print("Attitude ready: ");
+  s.println(_model.attitudeReady(now) ? "YES" : "NO");
+
+  s.print("Assisted mode blocked: ");
+  s.println(accel.blocked ? "YES" : "NO");
 }
 
 void Cli::printStats(Stream::Printer& s) const

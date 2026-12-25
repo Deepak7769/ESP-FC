@@ -1,5 +1,7 @@
 #include "SensorManager.hpp"
 #include "Hal/FastCode.hpp"
+#include "Hal/Time.hpp"
+#include <cmath>
 
 namespace Espfc {
 
@@ -61,8 +63,45 @@ int SensorManager::postLoop()
 
 int FAST_CODE_ATTR SensorManager::fusion()
 {
-  _fusion.update();
+  auto& accel = _model.state.accel;
+
+  if (!_model.accelActive() ||
+      _model.config.fusion.mode <= FUSION_NONE ||
+      _model.config.fusion.mode >= FUSION_MAX ||
+      !accel.health.sampleFresh(
+          micros(),
+          accel.timer.interval))
+  {
+    return 0;
+  }
+
+  if (!_fusion.update())
+  {
+    accel.health.fused = false;
+    return 0;
+  }
+
+  const auto& attitude = _model.state.attitude;
+
+  if (!std::isfinite(attitude.euler.x) ||
+      !std::isfinite(attitude.euler.y) ||
+      !std::isfinite(attitude.euler.z) ||
+      !std::isfinite(accel.world.x) ||
+      !std::isfinite(accel.world.y) ||
+      !std::isfinite(accel.world.z))
+  {
+    accel.health.fused = false;
+
+    Utils::GyroHealth::add(
+        accel.health.invalidSamples);
+
+    return 0;
+  }
+
+  accel.health.markFusion(accel.health.last);
+
   _altitude.update();
+
   return 1;
 }
 
@@ -74,27 +113,38 @@ int FAST_CODE_ATTR SensorManager::update()
 int SensorManager::updateDelayed(bool gyroValid)
 {
   int status = 0;
-  bool accelValid = false;
 
-  if (_model.state.accel.timer.syncTo(_model.state.gyro.timer))
+  auto& accel = _model.state.accel;
+
+  if (_fusionUpdate)
   {
-    accelValid = _accel.update() != 0;
+    _fusionUpdate = false;
+
+    if (gyroValid &&
+        accel.health.sampleFresh(
+            micros(),
+            accel.timer.interval))
+    {
+      fusion();
+    }
+  }
+
+  if (accel.timer.syncTo(_model.state.gyro.timer))
+  {
+    const bool accelValid = _accel.update() == 1;
 
     if (_model.accelActive() && !accelValid)
     {
-      Utils::GyroHealth::add(_model.state.gyro.health.accelErrors);
+      Utils::GyroHealth::add(
+          _model.state.gyro.health.accelErrors);
     }
 
+    _fusionUpdate = accelValid && gyroValid;
+
     _model.state.mode.button = _button.update();
+
     status = 1;
   }
-
-  if (_fusionUpdate && gyroValid)
-  {
-    fusion();
-  }
-
-  _fusionUpdate = accelValid && gyroValid;
 
   if (status) return 1;
 

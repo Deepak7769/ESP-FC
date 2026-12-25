@@ -1,4 +1,5 @@
 #include <Espfc.hpp>
+#include <Event.hpp>
 #include <Hal/Board.hpp>
 #include <Hal/FastCode.hpp>
 #include <Hal/Platform.hpp>
@@ -66,6 +67,8 @@ void gyroTask(void*)
 
 void backgroundTask(void*)
 {
+  Espfc::BackgroundBudget budget;
+
   while (!setupDone.load(std::memory_order_acquire))
   {
     Task::idle();
@@ -73,7 +76,9 @@ void backgroundTask(void*)
 
   while (true)
   {
-    if (!espfc.updateOther())
+    const bool worked = espfc.updateOther() != 0;
+
+    if (budget.shouldIdle(worked))
     {
       Task::idle();
     }

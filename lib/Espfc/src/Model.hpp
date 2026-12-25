@@ -10,6 +10,7 @@
 #include <Hal/EscDriver.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <functional>
 #include <tuple>
 
@@ -103,6 +104,36 @@ public:
   bool accelActive() const
   {
     return state.accel.present && config.accel.dev != GYRO_NONE;
+  }
+
+  bool attitudeReady(uint32_t now) const
+  {
+    const auto& accel = state.accel;
+
+    if (!accelActive())
+    {
+      return false;
+    }
+
+    if (config.fusion.mode <= FUSION_NONE ||
+        config.fusion.mode >= FUSION_MAX)
+    {
+      return false;
+    }
+
+    if (accel.calibrationState != CALIBRATION_IDLE)
+    {
+      return false;
+    }
+
+    if (!accel.health.readyAt(now, accel.timer.interval))
+    {
+      return false;
+    }
+
+    return std::isfinite(state.attitude.euler.x) &&
+           std::isfinite(state.attitude.euler.y) &&
+           std::isfinite(state.attitude.euler.z);
   }
 
   bool magActive() const

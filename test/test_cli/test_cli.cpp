@@ -584,9 +584,154 @@ void test_cli_param_bitmask_copy()
       copy.maxLen);
 }
 
+void test_cli_health_initial()
+{
+  Model model;
+
+  Cli cli{model};
+
+  cli.printSensorHealth(printer, 1000);
+
+  const auto text = stream.str();
+
+  TEST_ASSERT_TRUE(
+      text.find("Gyro control ready: NO") !=
+      std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      text.find("Controller age (us): N/A") !=
+      std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      text.find("Attitude ready: NO") !=
+      std::string::npos);
+}
+
+void test_cli_health_fresh_controller()
+{
+  Model model;
+
+  model.state.loopTimer.setInterval(1000);
+
+  auto& health = model.state.gyro.health;
+
+  health.configured = true;
+  health.observe(true, 1000, 1000, false);
+  health.used(1100);
+
+  Cli cli{model};
+
+  cli.printSensorHealth(printer, 1200);
+
+  const auto text = stream.str();
+
+  TEST_ASSERT_TRUE(
+      text.find("Gyro control ready: YES") !=
+      std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      text.find("Controller age (us): 100") !=
+      std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      text.find("Controller deadline (us): 3000") !=
+      std::string::npos);
+}
+
+void test_cli_health_stale_controller()
+{
+  Model model;
+
+  model.state.loopTimer.setInterval(1000);
+
+  auto& health = model.state.gyro.health;
+
+  health.configured = true;
+  health.observe(true, 1000, 1000, false);
+  health.used(1000);
+
+  Cli cli{model};
+
+  cli.printSensorHealth(printer, 4000);
+
+  const auto text = stream.str();
+
+  TEST_ASSERT_TRUE(
+      text.find("Gyro control ready: NO") !=
+      std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      text.find("Controller age (us): 3000") !=
+      std::string::npos);
+}
+
+void test_cli_health_accel_failures()
+{
+  Model model;
+
+  model.state.accel.timer.setInterval(2000);
+
+  auto& health = model.state.accel.health;
+
+  health.observe(true, 1000);
+  health.observe(false, 3000);
+
+  Cli cli{model};
+
+  cli.printSensorHealth(printer, 3100);
+
+  const auto text = stream.str();
+
+  TEST_ASSERT_TRUE(
+      text.find("Accelerometer read failures: 1") !=
+      std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      text.find("Accelerometer age (us): 2100") !=
+      std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      text.find("Accelerometer deadline (us): 10000") !=
+      std::string::npos);
+}
+
+void test_cli_health_recovered_controller()
+{
+  Model model;
+
+  model.state.loopTimer.setInterval(1000);
+
+  auto& health = model.state.gyro.health;
+
+  health.configured = true;
+
+  health.observe(true, 1000, 1000, false);
+  health.used(1000);
+
+  health.observe(true, 6000, 1000, false);
+
+  TEST_ASSERT_TRUE(
+      health.acceptControl(6100, 1000, false));
+
+  Cli cli{model};
+
+  cli.printSensorHealth(printer, 6200);
+
+  const auto text = stream.str();
+
+  TEST_ASSERT_TRUE(
+      text.find("Gyro control ready: YES") !=
+      std::string::npos);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_cli_health_initial);
+  RUN_TEST(test_cli_health_fresh_controller);
+  RUN_TEST(test_cli_health_stale_controller);
+  RUN_TEST(test_cli_health_accel_failures);
+  RUN_TEST(test_cli_health_recovered_controller);
   RUN_TEST(test_cli_param_type_size);
   RUN_TEST(test_cli_param_memory_budget);
   RUN_TEST(test_cli_param_copy_preserves_length);

@@ -1,3 +1,6 @@
+#include "Control/Pid.hpp"
+#include <cmath>
+#include <limits>
 #include "Control/Actuator.hpp"
 #include "Control/Controller.hpp"
 #include "Model.hpp"
@@ -932,9 +935,200 @@ void test_mixer_latched_fault_overrides_motor_test()
   TEST_ASSERT_TRUE(model.state.gyro.health.fault);
 }
 
+static void setHealthyTestAccel(Model& model)
+{
+  model.state.accel.present = true;
+  model.config.accel.dev = GYRO_AUTO;
+
+  model.config.fusion.mode = FUSION_MAHONY;
+
+  model.state.accel.timer.setInterval(1000);
+
+  model.state.accel.calibrationState =
+      CALIBRATION_IDLE;
+
+  model.state.accel.health.observe(true, 1000);
+  model.state.accel.health.markFusion(1000);
+
+  model.state.attitude.euler.x = 0.0f;
+  model.state.attitude.euler.y = 0.0f;
+  model.state.attitude.euler.z = 0.0f;
+}
+
+void test_attitude_ready_fresh()
+{
+  Model model;
+
+  setHealthyTestAccel(model);
+
+  TEST_ASSERT_TRUE(model.attitudeReady(1100));
+}
+
+void test_attitude_rejects_missing_accel()
+{
+  Model model;
+
+  setHealthyTestAccel(model);
+
+  model.state.accel.present = false;
+
+  TEST_ASSERT_FALSE(model.attitudeReady(1100));
+}
+
+void test_attitude_rejects_stale_accel()
+{
+  Model model;
+
+  setHealthyTestAccel(model);
+
+  TEST_ASSERT_FALSE(model.attitudeReady(6000));
+}
+
+void test_attitude_rejects_disabled_fusion()
+{
+  Model model;
+
+  setHealthyTestAccel(model);
+
+  model.config.fusion.mode = FUSION_NONE;
+
+  TEST_ASSERT_FALSE(model.attitudeReady(1100));
+}
+
+void test_attitude_rejects_invalid_angle()
+{
+  Model model;
+
+  setHealthyTestAccel(model);
+
+  model.state.attitude.euler.x =
+      std::numeric_limits<float>::quiet_NaN();
+
+  TEST_ASSERT_FALSE(model.attitudeReady(1100));
+}
+
+void test_attitude_rejects_calibration()
+{
+  Model model;
+
+  setHealthyTestAccel(model);
+
+  model.state.accel.calibrationState =
+      CALIBRATION_UPDATE;
+
+  TEST_ASSERT_FALSE(model.attitudeReady(1100));
+}
+
+void test_angle_activation_rejects_stale_attitude()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+  setHealthyTestAccel(model);
+
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(6000UL);
+
+  Actuator actuator(model);
+
+  actuator.begin();
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_ANGLE));
+}
+
+void test_angle_activation_accepts_fresh_attitude()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+  setHealthyTestAccel(model);
+
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(1100UL);
+
+  Actuator actuator(model);
+
+  actuator.begin();
+
+  TEST_ASSERT_TRUE(
+      actuator.canActivateMode(MODE_ANGLE));
+}
+
+void test_angle_requires_switch_cycle_after_loss()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+  setHealthyTestAccel(model);
+
+  Actuator actuator(model);
+
+  actuator.begin();
+
+  auto& condition = model.config.conditions[0];
+
+  condition.id = MODE_ANGLE;
+  condition.ch = AXIS_AUX_1;
+  condition.min = 1300;
+  condition.max = 1700;
+
+  model.state.input.us[AXIS_AUX_1] = 1500;
+
+  model.updateModes(
+      (1u << MODE_ARMED) |
+      (1u << MODE_ANGLE));
+
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(6000UL);
+
+  actuator.updateModeMask();
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_ANGLE));
+
+  TEST_ASSERT_TRUE(
+      model.state.accel.health.blocked);
+
+  model.state.accel.health.observe(true, 6100);
+  model.state.accel.health.markFusion(6100);
+
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(6200UL);
+
+  actuator.updateModeMask();
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_ANGLE));
+
+  model.state.input.us[AXIS_AUX_1] = 1000;
+
+  actuator.updateModeMask();
+
+  TEST_ASSERT_FALSE(
+      model.state.accel.health.blocked);
+
+  model.state.input.us[AXIS_AUX_1] = 1500;
+
+  actuator.updateModeMask();
+
+  TEST_ASSERT_TRUE(
+      model.isModeActive(MODE_ANGLE));
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_attitude_ready_fresh);
+  RUN_TEST(test_attitude_rejects_missing_accel);
+  RUN_TEST(test_attitude_rejects_stale_accel);
+  RUN_TEST(test_attitude_rejects_disabled_fusion);
+  RUN_TEST(test_attitude_rejects_invalid_angle);
+  RUN_TEST(test_attitude_rejects_calibration);
+
+  RUN_TEST(test_angle_activation_rejects_stale_attitude);
+  RUN_TEST(test_angle_activation_accepts_fresh_attitude);
+  RUN_TEST(test_angle_requires_switch_cycle_after_loss);
   RUN_TEST(test_actuator_blocks_stale_gyro_sample);
   RUN_TEST(test_actuator_blocks_stale_control);
   RUN_TEST(test_actuator_blocks_zero_control_period);

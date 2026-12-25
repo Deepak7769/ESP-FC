@@ -111,18 +111,35 @@ void Actuator::updateArmingDisabled()
     _model.getRebootRequired() ||
     _model.state.mode.rescueConfigMode == RESCUE_CONFIG_ACTIVE);
 
-  // Check small angle - prevent arming if tilted beyond configured angle
-  if (_model.config.arming.smallAngle < 180.0f && _model.accelActive())
+  if (_model.config.arming.smallAngle < 180.0f &&
+      _model.accelActive())
   {
-    const float maxTiltRad = Utils::toRad(_model.config.arming.smallAngle);
-    const float roll = _model.state.attitude.euler[AXIS_ROLL];
-    const float pitch = _model.state.attitude.euler[AXIS_PITCH];
-    const float currentTilt = std::max(std::fabs(roll), std::fabs(pitch));
-    _model.setArmingDisabled(ARMING_DISABLED_ANGLE, currentTilt > maxTiltRad);
+    const float maxTiltRad =
+        Utils::toRad(_model.config.arming.smallAngle);
+
+    const float roll =
+        _model.state.attitude.euler[AXIS_ROLL];
+
+    const float pitch =
+        _model.state.attitude.euler[AXIS_PITCH];
+
+    const float currentTilt =
+        std::max(std::fabs(roll), std::fabs(pitch));
+
+    const bool unsafeAngle =
+        !_model.attitudeReady(micros()) ||
+        !std::isfinite(currentTilt) ||
+        currentTilt > maxTiltRad;
+
+    _model.setArmingDisabled(
+        ARMING_DISABLED_ANGLE,
+        unsafeAngle);
   }
   else
   {
-    _model.setArmingDisabled(ARMING_DISABLED_ANGLE, false);
+    _model.setArmingDisabled(
+        ARMING_DISABLED_ANGLE,
+        false);
   }
   if (_model.isFeatureActive(FEATURE_GPS))
   {
@@ -153,6 +170,43 @@ void Actuator::updateModeMask()
   }
 
   _model.updateSwitchActive(newMask);
+
+  auto& accelHealth = _model.state.accel.health;
+
+  const uint32_t angleMask = 1u << MODE_ANGLE;
+  const uint32_t altitudeMask = 1u << MODE_ALTHOLD;
+
+  const uint32_t assistedMask =
+      angleMask | altitudeMask;
+
+  const bool requested =
+      (newMask & assistedMask) != 0;
+
+  if (!requested)
+  {
+    accelHealth.blocked = false;
+  }
+  else if (!_model.attitudeReady(micros()))
+  {
+    if (_model.isModeActive(MODE_ARMED))
+    {
+      accelHealth.blocked = true;
+    }
+  }
+
+  if (requested &&
+      (accelHealth.blocked ||
+       !_model.attitudeReady(micros())))
+  {
+    newMask &= ~assistedMask;
+
+    if (!_model.isModeActive(MODE_ARMED))
+    {
+      _model.setArmingDisabled(
+          ARMING_DISABLED_ANGLE,
+          true);
+    }
+  }
 
   _model.setArmingDisabled(ARMING_DISABLED_FAILSAFE, _model.state.failsafe.phase != FC_FAILSAFE_IDLE);
   _model.setArmingDisabled(ARMING_DISABLED_BOXFAILSAFE, _model.isSwitchActive(MODE_FAILSAFE));
@@ -188,11 +242,16 @@ bool Actuator::canActivateMode(FlightMode mode)
                  micros(),
                  _model.state.loopTimer.interval);
     case MODE_ANGLE:
-      return _model.accelActive();
+      return !_model.state.accel.health.blocked &&
+             _model.attitudeReady(micros());
+
     case MODE_AIRMODE:
       return _model.state.mode.airmodeAllowed;
+
     case MODE_ALTHOLD:
-      return _model.state.baro.dev;
+      return _model.state.baro.dev &&
+             !_model.state.accel.health.blocked &&
+             _model.attitudeReady(micros());
     default:
       return true;
   }

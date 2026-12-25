@@ -11,6 +11,7 @@
 #include "Stream/ReadWritable.hpp"
 #include "Utils/Filter.hpp"
 #include "Utils/GyroHealth.hpp"
+#include "Utils/AccelHealth.hpp"
 #include "Utils/SeqLockWrapper.hpp"
 #include "Utils/Stats.hpp"
 #include "Utils/Timer.hpp"
@@ -286,6 +287,8 @@ Utils::GyroHealth health{};
 
 struct AccelState
 {
+  Utils::AccelHealth health{};
+
   bool present;
   VectorInt16 raw;
   Utils::SeqLockWrapper<VectorFloat> adc{};

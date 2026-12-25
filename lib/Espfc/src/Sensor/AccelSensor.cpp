@@ -1,5 +1,7 @@
 #include "Sensor/AccelSensor.hpp"
 #include "Hal/FastCode.hpp"
+#include "Hal/Time.hpp"
+#include <cmath>
 
 namespace Espfc::Sensor {
 
@@ -10,6 +12,7 @@ AccelSensor::AccelSensor(Model& model): _model(model) {}
 
 int AccelSensor::begin()
 {
+  _model.state.accel.health = {};
   _model.state.accel.adc.store({0.0f, 0.0f, ACCEL_G});
 
   _gyro = _model.state.gyro.dev;
@@ -19,6 +22,12 @@ int AccelSensor::begin()
   }
 
   const auto& timer = _model.state.accel.timer;
+
+  if (timer.rate == 0 || timer.interval == 0)
+  {
+    return 0;
+  }
+
   _model.state.accel.scale = 16.f * ACCEL_G / 32768.f;
   _model.state.accel.biasAlpha = 5.0f / timer.rate;
   _model.state.accel.calibrationState = CALIBRATION_IDLE;
@@ -63,14 +72,21 @@ int AccelSensor::reload(ModelChangeEvent event)
 
 int FAST_CODE_ATTR AccelSensor::update()
 {
-  int status = read();
+  auto& state = _model.state.accel;
 
-  if (status)
+  if (!_model.accelActive())
   {
-    filter();
+    return 0;
   }
 
-  return status;
+  const uint32_t sampleTime = micros();
+
+  const bool acquired = read() == 1;
+  const bool processed = acquired && filter() == 1;
+
+  state.health.observe(processed, sampleTime);
+
+  return processed ? 1 : 0;
 }
 
 int FAST_CODE_ATTR AccelSensor::read()
@@ -110,6 +126,16 @@ int FAST_CODE_ATTR AccelSensor::filter()
   align(accel, _model.config.gyro.align);
   accel = _model.state.boardAlignment.apply(accel);
 
+  if (!std::isfinite(accel.x) ||
+      !std::isfinite(accel.y) ||
+      !std::isfinite(accel.z))
+  {
+    Utils::GyroHealth::add(
+        _model.state.accel.health.invalidSamples);
+
+    return 0;
+  }
+
   for (size_t i = 0; i < AXIS_COUNT_RPY; i++)
   {
     if (_model.config.debug.mode == DEBUG_ACCELEROMETER)
@@ -120,11 +146,31 @@ int FAST_CODE_ATTR AccelSensor::filter()
     accel.set(i, _model.state.accel.filter[i].update(accel[i]));
   }
 
+  if (!std::isfinite(accel.x) ||
+      !std::isfinite(accel.y) ||
+      !std::isfinite(accel.z))
+  {
+    Utils::GyroHealth::add(
+        _model.state.accel.health.invalidSamples);
+
+    return 0;
+  }
+
   calibrate(accel);
 
   if (_model.state.accel.calibrationState == CALIBRATION_IDLE)
   {
     accel = _model.state.trimRotation.apply(accel);
+  }
+
+  if (!std::isfinite(accel.x) ||
+      !std::isfinite(accel.y) ||
+      !std::isfinite(accel.z))
+  {
+    Utils::GyroHealth::add(
+        _model.state.accel.health.invalidSamples);
+
+    return 0;
   }
 
   _model.state.accel.adc.store(accel);

@@ -1,3 +1,9 @@
+#include "Utils/AccelHealth.hpp"
+#include "Utils/Filter.hpp"
+#include <atomic>
+#include <cmath>
+#include <limits>
+#include <thread>
 #include "Utils/Sma.ipp"
 #include "Utils/Stats.hpp"
 #include "Utils/Timer.hpp"
@@ -1247,9 +1253,289 @@ void test_gyro_control_rollover()
       h.readyAt(start + 1200u, 1000));
 }
 
+void test_background_budget_empty()
+{
+  BackgroundBudget budget;
+
+  TEST_ASSERT_TRUE(budget.shouldIdle(false));
+}
+
+void test_background_budget_sustained_work()
+{
+  BackgroundBudget budget;
+
+  for (uint32_t i = 1;
+       i < BackgroundBudget::MAX_BATCH;
+       ++i)
+  {
+    TEST_ASSERT_FALSE(budget.shouldIdle(true));
+  }
+
+  TEST_ASSERT_TRUE(budget.shouldIdle(true));
+  TEST_ASSERT_FALSE(budget.shouldIdle(true));
+}
+
+void test_background_budget_reset()
+{
+  BackgroundBudget budget;
+
+  for (uint32_t i = 0; i < 8; ++i)
+  {
+    TEST_ASSERT_FALSE(budget.shouldIdle(true));
+  }
+
+  TEST_ASSERT_TRUE(budget.shouldIdle(false));
+
+  for (uint32_t i = 1;
+       i < BackgroundBudget::MAX_BATCH;
+       ++i)
+  {
+    TEST_ASSERT_FALSE(budget.shouldIdle(true));
+  }
+
+  TEST_ASSERT_TRUE(budget.shouldIdle(true));
+}
+
+void test_background_startup_publication()
+{
+  std::atomic<bool> ready{false};
+  std::atomic<bool> correct{false};
+
+  uint32_t initializedValue = 0;
+
+  std::thread worker([&]() {
+    while (!ready.load(std::memory_order_acquire))
+    {
+      std::this_thread::yield();
+    }
+
+    correct.store(
+        initializedValue == 12345u,
+        std::memory_order_relaxed);
+  });
+
+  initializedValue = 12345u;
+
+  ready.store(true, std::memory_order_release);
+
+  worker.join();
+
+  TEST_ASSERT_TRUE(
+      correct.load(std::memory_order_relaxed));
+}
+
+void test_background_atomic_queue_concurrent()
+{
+#if ATOMIC_INT_LOCK_FREE == 2
+  using Queue = Hal::Detail::QueueAtomic<
+      TimingSample,
+      16,
+      Hal::Detail::AtomicIndex>;
+
+  Queue queue;
+
+  queue.begin();
+
+  constexpr uint32_t count = 20000;
+
+  std::atomic<bool> correct{true};
+  std::atomic<bool> stop{false};
+
+  std::thread producer([&]() {
+    for (uint32_t i = 0; i < count; ++i)
+    {
+      uint32_t attempts = 0;
+
+      while (!queue.push(TimingSample{i}))
+      {
+        if (stop.load() || ++attempts > 1000000u)
+        {
+          correct.store(false);
+          stop.store(true);
+          return;
+        }
+
+        std::this_thread::yield();
+      }
+    }
+  });
+
+  std::thread consumer([&]() {
+    for (uint32_t i = 0; i < count; ++i)
+    {
+      TimingSample sample{};
+      uint32_t attempts = 0;
+
+      while (!queue.pop(sample))
+      {
+        if (stop.load() || ++attempts > 1000000u)
+        {
+          correct.store(false);
+          stop.store(true);
+          return;
+        }
+
+        std::this_thread::yield();
+      }
+
+      if (sample.errorUs != i)
+      {
+        correct.store(false);
+        stop.store(true);
+        return;
+      }
+    }
+  });
+
+  producer.join();
+  consumer.join();
+
+  TEST_ASSERT_TRUE(correct.load());
+  TEST_ASSERT_TRUE(queue.isEmpty());
+#else
+  TEST_IGNORE_MESSAGE("Atomic queue index unavailable");
+#endif
+}
+
+void test_accel_health_initial()
+{
+  AccelHealth h{};
+
+  TEST_ASSERT_FALSE(h.valid);
+  TEST_ASSERT_FALSE(h.fused);
+  TEST_ASSERT_FALSE(h.readyAt(1000, 1000));
+}
+
+void test_accel_health_requires_fusion()
+{
+  AccelHealth h{};
+
+  h.observe(true, 1000);
+
+  TEST_ASSERT_TRUE(h.sampleFresh(1100, 1000));
+  TEST_ASSERT_FALSE(h.readyAt(1100, 1000));
+
+  h.markFusion(1000);
+
+  TEST_ASSERT_TRUE(h.readyAt(1100, 1000));
+}
+
+void test_accel_health_boundary()
+{
+  AccelHealth h{};
+
+  h.observe(true, 1000);
+  h.markFusion(1000);
+
+  TEST_ASSERT_TRUE(h.readyAt(5999, 1000));
+  TEST_ASSERT_FALSE(h.readyAt(6000, 1000));
+}
+
+void test_accel_health_failed_read_preserves_time()
+{
+  AccelHealth h{};
+
+  h.observe(true, 1000);
+  h.observe(false, 2000);
+
+  TEST_ASSERT_EQUAL_UINT32(1000, h.last);
+  TEST_ASSERT_EQUAL_UINT32(1, h.good);
+  TEST_ASSERT_EQUAL_UINT32(1, h.bad);
+  TEST_ASSERT_EQUAL_UINT32(1, h.consecutiveErrors);
+
+  TEST_ASSERT_FALSE(h.valid);
+}
+
+void test_accel_health_recovers()
+{
+  AccelHealth h{};
+
+  h.observe(false, 1000);
+  h.observe(false, 2000);
+  h.observe(true, 3000);
+
+  h.markFusion(3000);
+
+  TEST_ASSERT_EQUAL_UINT32(0, h.consecutiveErrors);
+  TEST_ASSERT_TRUE(h.readyAt(3100, 1000));
+}
+
+void test_accel_health_stale_fusion()
+{
+  AccelHealth h{};
+
+  h.observe(true, 1000);
+  h.markFusion(1000);
+
+  h.observe(true, 5900);
+
+  TEST_ASSERT_TRUE(h.sampleFresh(6000, 1000));
+  TEST_ASSERT_FALSE(h.readyAt(6000, 1000));
+}
+
+void test_accel_health_rollover()
+{
+  AccelHealth h{};
+
+  const uint32_t start = 0xffffff00u;
+
+  h.observe(true, start);
+  h.markFusion(start);
+
+  TEST_ASSERT_TRUE(
+      h.readyAt(start + 4999u, 1000));
+
+  TEST_ASSERT_FALSE(
+      h.readyAt(start + 5000u, 1000));
+}
+
+void test_accel_health_invalid_period()
+{
+  AccelHealth h{};
+
+  h.observe(true, 1000);
+  h.markFusion(1000);
+
+  TEST_ASSERT_FALSE(h.readyAt(1000, 0));
+
+  TEST_ASSERT_FALSE(
+      h.readyAt(1000, UINT32_MAX));
+}
+
+void test_accel_health_saturating_errors()
+{
+  AccelHealth h{};
+
+  h.bad = UINT32_MAX;
+  h.consecutiveErrors = UINT32_MAX;
+
+  h.observe(false, 1000);
+
+  TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, h.bad);
+
+  TEST_ASSERT_EQUAL_UINT32(
+      UINT32_MAX,
+      h.consecutiveErrors);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_background_budget_empty);
+  RUN_TEST(test_background_budget_sustained_work);
+  RUN_TEST(test_background_budget_reset);
+  RUN_TEST(test_background_startup_publication);
+  RUN_TEST(test_background_atomic_queue_concurrent);
+
+  RUN_TEST(test_accel_health_initial);
+  RUN_TEST(test_accel_health_requires_fusion);
+  RUN_TEST(test_accel_health_boundary);
+  RUN_TEST(test_accel_health_failed_read_preserves_time);
+  RUN_TEST(test_accel_health_recovers);
+  RUN_TEST(test_accel_health_stale_fusion);
+  RUN_TEST(test_accel_health_rollover);
+  RUN_TEST(test_accel_health_invalid_period);
+  RUN_TEST(test_accel_health_saturating_errors);
   RUN_TEST(test_gyro_deadline_boundary);
   RUN_TEST(test_gyro_deadline_zero_period);
   RUN_TEST(test_gyro_deadline_overflow_period);

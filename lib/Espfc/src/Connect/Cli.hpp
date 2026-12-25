@@ -106,6 +106,9 @@ private:
   void printGpsStatus(Stream::Printer& s, bool full) const;
   void printVersion(Stream::Printer& s) const;
   void printStats(Stream::Printer& s) const;
+  void printSensorHealth(
+      Stream::Printer& s,
+      uint32_t now) const;
 
   Model& _model;
   const Param* _params;
