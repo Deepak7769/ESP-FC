@@ -1518,6 +1518,128 @@ void test_accel_health_saturating_errors()
       h.consecutiveErrors);
 }
 
+void test_filter_reject_negative_rate()
+{
+  FilterConfig config(FILTER_PT1, 100);
+
+  TEST_ASSERT_EQUAL_INT(
+      FILTER_NONE,
+      config.sanitize(-1000).type);
+}
+
+void test_filter_reject_zero_rate()
+{
+  FilterConfig config(FILTER_BIQUAD, 100);
+
+  TEST_ASSERT_EQUAL_INT(
+      FILTER_NONE,
+      config.sanitize(0).type);
+}
+
+void test_filter_reject_invalid_type()
+{
+  FilterConfig config(FILTER_PT1, 100);
+
+  config.type = 127;
+
+  TEST_ASSERT_EQUAL_INT(
+      FILTER_NONE,
+      config.sanitize(1000).type);
+}
+
+void test_filter_limit_frequency()
+{
+  FilterConfig config(FILTER_PT1, 800);
+
+  const auto safe = config.sanitize(1000);
+
+  TEST_ASSERT_EQUAL_INT(FILTER_PT1, safe.type);
+  TEST_ASSERT_EQUAL_INT16(490, safe.freq);
+}
+
+void test_filter_notch_equal_cutoff()
+{
+  FilterConfig config(FILTER_NOTCH, 200, 200);
+
+  const auto safe = config.sanitize(1000);
+
+  TEST_ASSERT_EQUAL_INT16(200, safe.freq);
+  TEST_ASSERT_EQUAL_INT16(196, safe.cutoff);
+
+  Filter filter;
+
+  const float q =
+      filter.getNotchQApprox(safe.freq, safe.cutoff);
+
+  TEST_ASSERT_TRUE(std::isfinite(q));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.01f,
+      24.7475f,
+      q);
+}
+
+void test_filter_reject_invalid_q()
+{
+  Filter filter;
+
+  filter.reconfigure(
+      FilterConfig(FILTER_NOTCH, 200, 150),
+      1000,
+      0.0f,
+      1.0f);
+
+  TEST_ASSERT_EQUAL_INT(
+      FILTER_NONE,
+      filter._conf.type);
+}
+
+void test_filter_reject_nan_q()
+{
+  Filter filter;
+
+  filter.reconfigure(
+      FilterConfig(FILTER_NOTCH, 200, 150),
+      1000,
+      std::numeric_limits<float>::quiet_NaN(),
+      1.0f);
+
+  TEST_ASSERT_EQUAL_INT(
+      FILTER_NONE,
+      filter._conf.type);
+}
+
+void test_filter_notch_output_finite()
+{
+  Filter filter;
+
+  filter.begin(
+      FilterConfig(FILTER_NOTCH, 200, 200),
+      1000);
+
+  for (int i = 0; i < 1000; ++i)
+  {
+    const float value =
+        filter.update(i == 0 ? 1.0f : 0.0f);
+
+    TEST_ASSERT_TRUE(std::isfinite(value));
+  }
+}
+
+void test_filter_disabled_passthrough()
+{
+  Filter filter;
+
+  filter.begin(
+      FilterConfig(FILTER_PT1, 100),
+      0);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.00001f,
+      3.25f,
+      filter.update(3.25f));
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
@@ -1536,6 +1658,16 @@ int main(int argc, char** argv)
   RUN_TEST(test_accel_health_rollover);
   RUN_TEST(test_accel_health_invalid_period);
   RUN_TEST(test_accel_health_saturating_errors);
+
+  RUN_TEST(test_filter_reject_negative_rate);
+  RUN_TEST(test_filter_reject_zero_rate);
+  RUN_TEST(test_filter_reject_invalid_type);
+  RUN_TEST(test_filter_limit_frequency);
+  RUN_TEST(test_filter_notch_equal_cutoff);
+  RUN_TEST(test_filter_reject_invalid_q);
+  RUN_TEST(test_filter_reject_nan_q);
+  RUN_TEST(test_filter_notch_output_finite);
+  RUN_TEST(test_filter_disabled_passthrough);
   RUN_TEST(test_gyro_deadline_boundary);
   RUN_TEST(test_gyro_deadline_zero_period);
   RUN_TEST(test_gyro_deadline_overflow_period);

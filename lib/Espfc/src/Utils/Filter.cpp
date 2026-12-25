@@ -10,15 +10,44 @@ FilterConfig::FilterConfig(FilterType t, int16_t f, int16_t c): type(t), freq(f)
 
 FilterConfig FAST_CODE_ATTR FilterConfig::sanitize(int rate) const
 {
-  const int halfRate = rate * 0.49f;
-  FilterType t = (FilterType)type;
-  int16_t f = std::clamp((int)freq, 0, halfRate);           // adj cut freq below nyquist rule
-  int16_t c = std::clamp((int)cutoff, 0, (int)(f * 0.98f)); // sanitize cutoff to be slightly below filter freq
+  if (rate <= 0 ||
+      type < FILTER_PT1 ||
+      type >= FILTER_NONE)
+  {
+    return FilterConfig(FILTER_NONE, 0, 0);
+  }
 
-  bool biquad = type == FILTER_NOTCH || type == FILTER_NOTCH_DF1 || type == FILTER_BPF;
-  if (f == 0 || (biquad && c == 0)) t = FILTER_NONE; // if freq is zero or cutoff for biquad, turn off
+  const int maxFrequency =
+      std::min(32767, static_cast<int>(rate * 0.49f));
 
-  return FilterConfig(t, f, c);
+  if (maxFrequency <= 0)
+  {
+    return FilterConfig(FILTER_NONE, 0, 0);
+  }
+
+  const int16_t f = static_cast<int16_t>(
+      std::clamp(static_cast<int>(freq), 0, maxFrequency));
+
+  const int16_t c = static_cast<int16_t>(
+      std::clamp(
+          static_cast<int>(cutoff),
+          0,
+          static_cast<int>(f * 0.98f)));
+
+  const bool notch =
+      type == FILTER_NOTCH ||
+      type == FILTER_NOTCH_DF1 ||
+      type == FILTER_BPF;
+
+  if (f <= 0 || (notch && c <= 0))
+  {
+    return FilterConfig(FILTER_NONE, 0, 0);
+  }
+
+  return FilterConfig(
+      static_cast<FilterType>(type),
+      f,
+      c);
 }
 
 namespace Utils {
@@ -284,11 +313,17 @@ float FAST_CODE_ATTR FilterStatePt3::update(float n)
   return v[2];
 }
 
-Filter::Filter(): _conf(FilterConfig(FILTER_NONE, 0)) {}
+Filter::Filter()
+    : _rate(0), _conf(FilterConfig(FILTER_NONE, 0))
+{
+  setWeight(1.0f);
+}
 
 void Filter::begin()
 {
+  _rate = 0;
   _conf = FilterConfig(FILTER_NONE, 0);
+  setWeight(1.0f);
 }
 
 void Filter::begin(const FilterConfig& config, int rate)
@@ -369,29 +404,54 @@ void FAST_CODE_ATTR Filter::reconfigure(int16_t freq, int16_t cutoff, float q, f
   reconfigure(FilterConfig((FilterType)_conf.type, freq, cutoff), _rate, q, weight);
 }
 
-void FAST_CODE_ATTR Filter::reconfigure(const FilterConfig& config, int rate)
+void FAST_CODE_ATTR Filter::reconfigure(
+    const FilterConfig& config,
+    int rate)
 {
-  _rate = rate;
-  _conf = config.sanitize(_rate);
-  switch (_conf.type)
+  const FilterConfig safe = config.sanitize(rate);
+
+  switch (safe.type)
   {
     case FILTER_BIQUAD:
-      reconfigure(config, rate, 0.70710678118f, 1.0f); // 1.0f / sqrtf(2.0f); // quality factor for butterworth lpf
+      reconfigure(
+          safe,
+          rate,
+          0.70710678118f,
+          1.0f);
       break;
+
     case FILTER_NOTCH:
     case FILTER_NOTCH_DF1:
     case FILTER_BPF:
-      reconfigure(config, rate, getNotchQApprox(config.freq, config.cutoff), 1.0f);
+      reconfigure(
+          safe,
+          rate,
+          getNotchQApprox(safe.freq, safe.cutoff),
+          1.0f);
       break;
+
     default:
-      reconfigure(config, rate, 0.0f, 1.0f);
+      reconfigure(safe, rate, 0.0f, 1.0f);
+      break;
   }
 }
 
 void FAST_CODE_ATTR Filter::reconfigure(const FilterConfig& config, int rate, float q, float weight)
 {
-  _rate = rate;
+  _rate = std::max(rate, 0);
   _conf = config.sanitize(_rate);
+
+  const bool requiresQ =
+      _conf.type == FILTER_BIQUAD ||
+      _conf.type == FILTER_NOTCH ||
+      _conf.type == FILTER_NOTCH_DF1 ||
+      _conf.type == FILTER_BPF;
+
+  if (requiresQ && (!std::isfinite(q) || q <= 0.0f))
+  {
+    _conf = FilterConfig(FILTER_NONE, 0, 0);
+  }
+
   setWeight(weight);
   switch (_conf.type)
   {
@@ -468,13 +528,43 @@ void FAST_CODE_ATTR Filter::reconfigure(const Filter& filter)
 
 void FAST_CODE_ATTR Filter::setWeight(float weight)
 {
-  _output_weight = std::max(0.0f, std::min(weight, 1.0f));
+  if (!std::isfinite(weight))
+  {
+    weight = 0.0f;
+  }
+
+  _output_weight = std::clamp(weight, 0.0f, 1.0f);
   _input_weight = 1.0f - _output_weight;
 }
 
-float FAST_CODE_ATTR Filter::getNotchQApprox(float freq, float cutoff)
+float FAST_CODE_ATTR Filter::getNotchQApprox(
+    float freq,
+    float cutoff)
 {
-  return ((float)(cutoff * freq) / ((float)(freq - cutoff) * (float)(freq + cutoff)));
+  if (!std::isfinite(freq) ||
+      !std::isfinite(cutoff) ||
+      freq <= 0.0f ||
+      cutoff <= 0.0f ||
+      cutoff >= freq)
+  {
+    return 0.0f;
+  }
+
+  const float denominator =
+      (freq - cutoff) * (freq + cutoff);
+
+  if (!std::isfinite(denominator) ||
+      denominator <= 0.0f)
+  {
+    return 0.0f;
+  }
+
+  const float q =
+      (cutoff * freq) / denominator;
+
+  return std::isfinite(q) && q > 0.0f
+             ? q
+             : 0.0f;
 }
 
 float FAST_CODE_ATTR Filter::getNotchQ(float freq, float cutoff)

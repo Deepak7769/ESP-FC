@@ -97,7 +97,17 @@ int GyroSensor::reload(ModelChangeEvent event)
 
       _rpm_enabled = _model.config.gyro.rpmFilter.harmonics > 0 && _model.config.output.dshotTelemetry;
       _rpm_motor_index = 0;
-      _rpm_fade_inv = 1.0f / _model.config.gyro.rpmFilter.fade;
+      const float rpmFade =
+          static_cast<float>(
+              _model.config.gyro.rpmFilter.fade);
+
+      _rpm_fade_inv =
+          rpmFade > 0.0f ? 1.0f / rpmFade : 0.0f;
+
+      if (rpmFade <= 0.0f)
+      {
+        _rpm_enabled = false;
+      }
       _rpm_min_freq = _model.config.gyro.rpmFilter.minFreq;
       _rpm_max_freq = 0.48f * _model.state.loopTimer.rate;
       _rpm_q = _model.config.gyro.rpmFilter.q * 0.01f;
