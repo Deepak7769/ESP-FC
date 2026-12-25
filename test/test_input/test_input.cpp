@@ -855,6 +855,38 @@ void test_input_crsf_rc_short_frame_ignored()
   TEST_ASSERT_EQUAL_UINT16(0, input.get(0));
 }
 
+void test_input_crsf_bad_crc_preserves_throttle_and_recovers()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+  MockSerialStream serial;
+  InputCRSF input;
+  input.begin(&serial, nullptr);
+
+  auto receive = [&](const CrsfMessage& frame) {
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&frame);
+    serial.rx.insert(serial.rx.end(), bytes, bytes + frame.size + 2);
+    return input.update();
+  };
+
+  CrsfData channels{};
+  CrsfMessage frame{};
+  channels.chan2 = 172;
+  Crsf::encodeRcData(frame, channels);
+  TEST_ASSERT_EQUAL(INPUT_RECEIVED, receive(frame));
+  TEST_ASSERT_EQUAL_UINT16(988, input.get(2));
+
+  channels.chan2 = 992;
+  Crsf::encodeRcData(frame, channels);
+  CrsfMessage corrupted = frame;
+  corrupted.writeCRC(frame.crc() ^ 0x01);
+  TEST_ASSERT_EQUAL(INPUT_IDLE, receive(corrupted));
+  TEST_ASSERT_EQUAL_UINT16(988, input.get(2));
+
+  TEST_ASSERT_EQUAL(INPUT_RECEIVED, receive(frame));
+  TEST_ASSERT_EQUAL_UINT16(1500, input.get(2));
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+}
+
 void test_input_ibus_rc_valid()
 {
   InputIBUS input;
@@ -1240,6 +1272,7 @@ int main(int argc, char** argv)
   RUN_TEST(test_crsf_decode_msp_continuation_too_short_frame);
   RUN_TEST(test_crsf_decode_msp_continuation_after_complete);
   RUN_TEST(test_input_crsf_rc_short_frame_ignored);
+  RUN_TEST(test_input_crsf_bad_crc_preserves_throttle_and_recovers);
   RUN_TEST(test_input_ibus_rc_valid);
   RUN_TEST(test_input_crsf_link_stats_do_not_refresh_commands);
   RUN_TEST(test_input_sbus_signal_loss_triggers_failsafe);
