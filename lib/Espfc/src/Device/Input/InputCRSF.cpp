@@ -14,6 +14,8 @@ int InputCRSF::begin(Stream::ReadWritable* serial, TelemetryManager* telemetry)
   _serial = serial;
   _telemetry = telemetry;
   _telemetry_next = micros() + TELEMETRY_INTERVAL;
+  reset();
+  _new_data = false;
   std::fill_n((uint8_t*)&_frame, sizeof(_frame), 0);
   std::fill_n(_channels, CHANNELS, 0);
   return 1;

@@ -887,6 +887,61 @@ void test_input_crsf_bad_crc_preserves_throttle_and_recovers()
   TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
 }
 
+void test_input_crsf_reinitialization_clears_parser_state()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  MockSerialStream serial;
+  InputCRSF input;
+  input.begin(&serial, nullptr);
+
+  CrsfData channels{};
+  channels.chan0 = 992;
+  channels.chan1 = 992;
+  channels.chan2 = 172;
+  channels.chan3 = 992;
+
+  CrsfMessage frame{};
+  Crsf::encodeRcData(frame, channels);
+
+  const auto* bytes = reinterpret_cast<const uint8_t*>(&frame);
+  const size_t length = frame.size + 2;
+
+  // Leave the parser midway through a frame.
+  serial.rx.insert(serial.rx.end(), bytes, bytes + 8);
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+
+  // Reinitialize before the incomplete frame finishes.
+  input.begin(&serial, nullptr);
+
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+  TEST_ASSERT_EQUAL_UINT16(0, input.get(2));
+
+  // The first complete frame must be accepted.
+  serial.rx.insert(serial.rx.end(), bytes, bytes + length);
+  TEST_ASSERT_EQUAL(INPUT_RECEIVED, input.update());
+  TEST_ASSERT_EQUAL_UINT16(1500, input.get(0));
+  TEST_ASSERT_EQUAL_UINT16(988, input.get(2));
+
+  // Leave a decoded command pending before reinitialization.
+  CrsfMessage pending{};
+  for (size_t i = 0; i < length; i++)
+  {
+    input.parse(pending, bytes[i]);
+  }
+
+  input.begin(&serial, nullptr);
+
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+  TEST_ASSERT_EQUAL_UINT16(0, input.get(0));
+  TEST_ASSERT_EQUAL_UINT16(0, input.get(2));
+
+  // Verify normal reception resumes.
+  serial.rx.insert(serial.rx.end(), bytes, bytes + length);
+  TEST_ASSERT_EQUAL(INPUT_RECEIVED, input.update());
+  TEST_ASSERT_EQUAL_UINT16(988, input.get(2));
+}
+
 void test_input_ibus_rc_valid()
 {
   InputIBUS input;
@@ -1273,6 +1328,7 @@ int main(int argc, char** argv)
   RUN_TEST(test_crsf_decode_msp_continuation_after_complete);
   RUN_TEST(test_input_crsf_rc_short_frame_ignored);
   RUN_TEST(test_input_crsf_bad_crc_preserves_throttle_and_recovers);
+  RUN_TEST(test_input_crsf_reinitialization_clears_parser_state);
   RUN_TEST(test_input_ibus_rc_valid);
   RUN_TEST(test_input_crsf_link_stats_do_not_refresh_commands);
   RUN_TEST(test_input_sbus_signal_loss_triggers_failsafe);
