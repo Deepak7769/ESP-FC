@@ -1,13 +1,14 @@
 #pragma once
 
 #include "Model.hpp"
+#include <cstdint>
 
 namespace Espfc::Connect {
 
 class Cli
 {
 public:
-  enum ParamType
+  enum ParamType : uint8_t
   {
     PARAM_NONE,           // unused
     PARAM_BOOL,           // boolean
@@ -30,10 +31,11 @@ public:
   {
   public:
     Param(): Param(nullptr, PARAM_NONE, nullptr, nullptr) {}
-    Param(const Param& p): Param(p.name, p.type, p.addr, p.choices) {}
 
-    Param(const char* n, ParamType t, char* a, const char* const* c, size_t l = 16)
-        : name(n), type(t), addr(a), choices(c), maxLen(l)
+    Param(const Param&) = default;
+
+    Param(const char* n, ParamType t, char* a, const char* const* c, uint16_t l = 16)
+        : name(n), addr(a), choices(c), maxLen(l), type(t)
     {
     }
 
@@ -81,11 +83,15 @@ public:
     int32_t parse(const char* v) const;
 
     const char* name;
-    ParamType type;
     char* addr;
     const char* const* choices;
-    size_t maxLen;
+    uint16_t maxLen;
+    ParamType type;
   };
+
+  static_assert(
+      sizeof(void*) != 4 || sizeof(Param) <= 16,
+      "CLI parameter exceeds the 32-bit target memory budget");
 
   Cli(Model& model);
   static const Param* initialize(ModelConfig& c);

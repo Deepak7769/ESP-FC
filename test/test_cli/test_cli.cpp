@@ -517,9 +517,80 @@ void test_cli_backspace_inactive()
   TEST_ASSERT_EQUAL(0, stream.str().length());
 }
 
+void test_cli_param_type_size()
+{
+  TEST_ASSERT_EQUAL_UINT32(
+      1,
+      sizeof(Cli::ParamType));
+}
+
+void test_cli_param_memory_budget()
+{
+  if (sizeof(void*) == 4)
+  {
+    TEST_ASSERT_TRUE(sizeof(Cli::Param) <= 16);
+  }
+  else
+  {
+    TEST_ASSERT_TRUE(sizeof(Cli::Param) <= 32);
+  }
+}
+
+void test_cli_param_copy_preserves_length()
+{
+  char buffer[33] = {};
+
+  Cli::Param original(
+      "wifi_ssid",
+      Cli::PARAM_STRING,
+      buffer,
+      nullptr,
+      32);
+
+  Cli::Param copy(original);
+
+  TEST_ASSERT_EQUAL_UINT16(32, copy.maxLen);
+
+  TEST_ASSERT_EQUAL_INT(
+      Cli::PARAM_STRING,
+      copy.type);
+
+  TEST_ASSERT_EQUAL_PTR(
+      original.addr,
+      copy.addr);
+
+  TEST_ASSERT_EQUAL_STRING(
+      "wifi_ssid",
+      copy.name);
+}
+
+void test_cli_param_bitmask_copy()
+{
+  int32_t value = 0;
+
+  Cli::Param original(
+      "feature_test",
+      &value,
+      static_cast<uint8_t>(27));
+
+  Cli::Param copy(original);
+
+  TEST_ASSERT_EQUAL_INT(
+      Cli::PARAM_BITMASK,
+      copy.type);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      27,
+      copy.maxLen);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_cli_param_type_size);
+  RUN_TEST(test_cli_param_memory_budget);
+  RUN_TEST(test_cli_param_copy_preserves_length);
+  RUN_TEST(test_cli_param_bitmask_copy);
   RUN_TEST(test_cli_init);
   RUN_TEST(test_cli_not_enter_interactive);
   RUN_TEST(test_cli_enter_leave_non_interactive);
