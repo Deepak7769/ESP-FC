@@ -14,10 +14,12 @@ enum EventType
 
 struct Event
 {
-  Event(): type(EVENT_IDLE) {}
-  Event(EventType t): type(t) {}
+  Event(): type(EVENT_IDLE), mixerDue(false) {}
+  Event(EventType t, bool mix = false): type(t), mixerDue(mix) {}
   Event(const Event& e) = default;
+
   EventType type;
+  bool mixerDue;
 };
 
 using EventQueue = Hal::Queue<Event, 16>;

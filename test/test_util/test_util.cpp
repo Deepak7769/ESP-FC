@@ -410,6 +410,308 @@ void test_stats_measure_and_cpu()
   TEST_ASSERT_EQUAL_FLOAT(0.f, stats.getTotalTime());
 }
 
+void test_timer_rollover()
+{
+  Timer timer;
+  timer.setInterval(1000);
+
+  const uint32_t start = 0u - 500u;
+
+  TEST_ASSERT_TRUE(timer.check(start));
+  TEST_ASSERT_FALSE(timer.check(start + 100u));
+  TEST_ASSERT_FALSE(timer.check(start + 499u));
+  TEST_ASSERT_FALSE(timer.check(start + 500u));
+  TEST_ASSERT_FALSE(timer.check(start + 999u));
+
+  TEST_ASSERT_TRUE(timer.check(start + 1000u));
+
+  TEST_ASSERT_EQUAL_UINT32(1000, timer.delta);
+  TEST_ASSERT_EQUAL_UINT32(2, timer.iteration);
+}
+
+void test_timer_periodic_rollover()
+{
+  Timer timer;
+  timer.setInterval(1000);
+
+  const uint32_t start = 0u - 500u;
+
+  TEST_ASSERT_TRUE(timer.checkPeriodic(start));
+  TEST_ASSERT_FALSE(timer.checkPeriodic(start + 999u));
+
+  TEST_ASSERT_TRUE(timer.checkPeriodic(start + 1000u));
+
+  TEST_ASSERT_EQUAL_UINT32(1000, timer.delta);
+  TEST_ASSERT_EQUAL_UINT32(500, timer.last);
+  TEST_ASSERT_EQUAL_UINT32(1500, timer.next);
+
+  TEST_ASSERT_FALSE(timer.checkPeriodic(1499));
+  TEST_ASSERT_TRUE(timer.checkPeriodic(1500));
+}
+
+void test_timer_periodic_phase()
+{
+  Timer timer;
+  timer.setInterval(1000);
+
+  TEST_ASSERT_TRUE(timer.checkPeriodic(1000));
+  TEST_ASSERT_EQUAL_UINT32(2000, timer.next);
+
+  TEST_ASSERT_TRUE(timer.checkPeriodic(2050));
+  TEST_ASSERT_EQUAL_UINT32(1050, timer.delta);
+  TEST_ASSERT_EQUAL_UINT32(3000, timer.next);
+
+  TEST_ASSERT_FALSE(timer.checkPeriodic(2999));
+
+  TEST_ASSERT_TRUE(timer.checkPeriodic(3000));
+  TEST_ASSERT_EQUAL_UINT32(950, timer.delta);
+  TEST_ASSERT_EQUAL_UINT32(4000, timer.next);
+
+  TEST_ASSERT_TRUE(timer.checkPeriodic(4050));
+  TEST_ASSERT_EQUAL_UINT32(5000, timer.next);
+}
+
+void test_timer_periodic_large_delay()
+{
+  Timer timer;
+  timer.setInterval(1000);
+
+  TEST_ASSERT_TRUE(timer.checkPeriodic(1000));
+
+  TEST_ASSERT_TRUE(timer.checkPeriodic(4500));
+
+  TEST_ASSERT_EQUAL_UINT32(3500, timer.delta);
+  TEST_ASSERT_EQUAL_UINT32(5500, timer.next);
+
+  TEST_ASSERT_FALSE(timer.checkPeriodic(4500));
+  TEST_ASSERT_FALSE(timer.checkPeriodic(4501));
+  TEST_ASSERT_FALSE(timer.checkPeriodic(5499));
+
+  TEST_ASSERT_TRUE(timer.checkPeriodic(5500));
+  TEST_ASSERT_EQUAL_UINT32(1000, timer.delta);
+}
+
+void test_timer_periodic_not_configured()
+{
+  Timer timer;
+
+  TEST_ASSERT_FALSE(timer.checkPeriodic(0));
+  TEST_ASSERT_FALSE(timer.checkPeriodic(1000));
+  TEST_ASSERT_FALSE(timer.checkPeriodic(UINT32_MAX));
+
+  TEST_ASSERT_EQUAL_UINT32(0, timer.iteration);
+}
+
+void test_timer_reconfiguration()
+{
+  Timer timer;
+  timer.setInterval(1000);
+
+  TEST_ASSERT_TRUE(timer.check(5000));
+  TEST_ASSERT_FALSE(timer.check(5500));
+
+  timer.setInterval(2000);
+
+  TEST_ASSERT_EQUAL_UINT32(0, timer.iteration);
+  TEST_ASSERT_EQUAL_UINT32(0, timer.last);
+  TEST_ASSERT_EQUAL_UINT32(0, timer.next);
+
+  TEST_ASSERT_TRUE(timer.check(5500));
+  TEST_ASSERT_FALSE(timer.check(7499));
+  TEST_ASSERT_TRUE(timer.check(7500));
+
+  timer.setRate(1000);
+
+  TEST_ASSERT_EQUAL_UINT32(1000, timer.interval);
+  TEST_ASSERT_EQUAL_UINT32(0, timer.iteration);
+  TEST_ASSERT_TRUE(timer.checkPeriodic(8000));
+}
+
+void test_scheduler_independent_receiver()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(1000);
+
+  Timer gyro;
+  Timer pid;
+  Timer receiver;
+
+  gyro.setRate(8000);
+  pid.setRate(8000, 8);
+  receiver.setRate(8000, 8);
+
+  uint32_t pidCount = 0;
+  uint32_t receiverCount = 0;
+
+  for (uint32_t i = 1; i <= 8000; ++i)
+  {
+    gyro.update(i * 125u);
+
+    if (pid.syncTo(gyro))
+    {
+      ++pidCount;
+    }
+
+    if (receiver.syncTo(gyro, 1u))
+    {
+      ++receiverCount;
+    }
+  }
+
+  TEST_ASSERT_EQUAL_UINT32(1000, pidCount);
+  TEST_ASSERT_EQUAL_UINT32(1000, receiverCount);
+}
+
+void test_scheduler_receiver_slow_pid()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(1000);
+
+  Timer gyro;
+  Timer pid;
+  Timer receiver;
+
+  gyro.setRate(8000);
+  pid.setRate(8000, 16);
+  receiver.setRate(8000, 8);
+
+  uint32_t pidCount = 0;
+  uint32_t receiverCount = 0;
+
+  for (uint32_t i = 1; i <= 8000; ++i)
+  {
+    gyro.update(i * 125u);
+
+    if (pid.syncTo(gyro))
+    {
+      ++pidCount;
+    }
+
+    if (receiver.syncTo(gyro, 1u))
+    {
+      ++receiverCount;
+    }
+  }
+
+  TEST_ASSERT_EQUAL_UINT32(500, pidCount);
+  TEST_ASSERT_EQUAL_UINT32(1000, receiverCount);
+}
+
+void test_scheduler_mixer_divider()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(1000);
+
+  Timer gyro;
+  Timer pid;
+  Timer mixer;
+
+  gyro.setRate(8000);
+  pid.setRate(8000, 8);
+  mixer.setRate(1000, 2);
+
+  uint32_t pidCount = 0;
+  uint32_t mixerCount = 0;
+
+  for (uint32_t i = 1; i <= 8000; ++i)
+  {
+    gyro.update(i * 125u);
+
+    if (pid.syncTo(gyro))
+    {
+      ++pidCount;
+
+      if (mixer.syncTo(pid))
+      {
+        ++mixerCount;
+      }
+    }
+  }
+
+  TEST_ASSERT_EQUAL_UINT32(1000, pidCount);
+  TEST_ASSERT_EQUAL_UINT32(500, mixerCount);
+}
+
+void test_scheduler_actuator_timer()
+{
+  Timer actuator;
+  actuator.setRate(50);
+
+  uint32_t count = 0;
+
+  for (uint32_t now = 0; now < 1000000u; now += 125u)
+  {
+    if (actuator.check(now))
+    {
+      ++count;
+    }
+  }
+
+  TEST_ASSERT_EQUAL_UINT32(50, count);
+  TEST_ASSERT_EQUAL_UINT32(20000, actuator.interval);
+}
+
+void test_stats_initial_cpu_load()
+{
+  Stats stats;
+
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, stats.getCpuLoad());
+
+  for (int i = 0; i < COUNTER_COUNT; ++i)
+  {
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, stats.getReal(static_cast<StatCounter>(i)));
+  }
+}
+
+void test_stats_zero_duration_window()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Stats stats;
+  stats.timer.setInterval(100000);
+
+  stats.update();
+
+  TEST_ASSERT_EQUAL_UINT32(0, stats.timer.delta);
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, stats.getCpuLoad());
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, stats.getFreq(COUNTER_GYRO_READ));
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, stats.getReal(COUNTER_GYRO_READ));
+}
+
+void test_scheduler_gyro_measurements()
+{
+  Stats stats;
+
+  TEST_ASSERT_EQUAL_UINT32(0, stats.gyroSamples());
+  TEST_ASSERT_EQUAL_UINT32(0, stats.gyroLongGaps());
+
+  stats.recordGyroPeriod(1000, 1000);
+  stats.recordGyroPeriod(980, 1000);
+  stats.recordGyroPeriod(1020, 1000);
+  stats.recordGyroPeriod(2100, 1000);
+
+  TEST_ASSERT_EQUAL_UINT32(4, stats.gyroSamples());
+  TEST_ASSERT_EQUAL_UINT32(980, stats.gyroMinPeriod());
+  TEST_ASSERT_EQUAL_UINT32(2100, stats.gyroMaxPeriod());
+  TEST_ASSERT_EQUAL_UINT32(1100, stats.gyroMaxError());
+  TEST_ASSERT_EQUAL_UINT32(1, stats.gyroLongGaps());
+
+  stats.recordGyroPeriod(100, 0);
+
+  TEST_ASSERT_EQUAL_UINT32(4, stats.gyroSamples());
+}
+
+void test_scheduler_queue_drops()
+{
+  Stats stats;
+
+  TEST_ASSERT_EQUAL_UINT32(0, stats.gyroQueueDrops());
+  TEST_ASSERT_EQUAL_UINT32(0, stats.accelQueueDrops());
+
+  stats.recordGyroQueueDrop();
+  stats.recordGyroQueueDrop();
+  stats.recordAccelQueueDrop();
+
+  TEST_ASSERT_EQUAL_UINT32(2, stats.gyroQueueDrops());
+  TEST_ASSERT_EQUAL_UINT32(1, stats.accelQueueDrops());
+}
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
@@ -440,5 +742,19 @@ int main(int argc, char** argv)
   RUN_TEST(test_stats_update);
   RUN_TEST(test_stats_update_not_due);
   RUN_TEST(test_stats_measure_and_cpu);
+  RUN_TEST(test_timer_rollover);
+  RUN_TEST(test_timer_periodic_rollover);
+  RUN_TEST(test_timer_periodic_phase);
+  RUN_TEST(test_timer_periodic_large_delay);
+  RUN_TEST(test_timer_periodic_not_configured);
+  RUN_TEST(test_timer_reconfiguration);
+  RUN_TEST(test_scheduler_independent_receiver);
+  RUN_TEST(test_scheduler_receiver_slow_pid);
+  RUN_TEST(test_scheduler_mixer_divider);
+  RUN_TEST(test_scheduler_actuator_timer);
+  RUN_TEST(test_stats_initial_cpu_load);
+  RUN_TEST(test_stats_zero_duration_window);
+  RUN_TEST(test_scheduler_gyro_measurements);
+  RUN_TEST(test_scheduler_queue_drops);
   return UNITY_END();
 }

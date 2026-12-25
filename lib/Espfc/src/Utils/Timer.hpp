@@ -15,6 +15,10 @@ public:
   int update();
   bool check(uint32_t now);
   int update(uint32_t now);
+
+  bool checkPeriodic();
+  bool checkPeriodic(uint32_t now);
+
   bool syncTo(const Timer& t, uint32_t slot = 0u);
 
   uint32_t interval;
@@ -26,6 +30,9 @@ public:
   volatile uint32_t iteration;
   uint32_t delta;
   float intervalf;
+
+private:
+  bool _started = false;
 };
 
 } // namespace Espfc::Utils

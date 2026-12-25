@@ -83,6 +83,17 @@ public:
   float getCpuLoad() const;
   float getCpuTime() const;
   const char* getName(StatCounter c) const;
+  void recordGyroPeriod(uint32_t actual, uint32_t target);
+  void recordGyroQueueDrop();
+  void recordAccelQueueDrop();
+
+  uint32_t gyroSamples() const { return _gyroSamples; }
+  uint32_t gyroMinPeriod() const { return _gyroMinPeriod; }
+  uint32_t gyroMaxPeriod() const { return _gyroMaxPeriod; }
+  uint32_t gyroMaxError() const { return _gyroMaxError; }
+  uint32_t gyroLongGaps() const { return _gyroLongGaps; }
+  uint32_t gyroQueueDrops() const { return _gyroQueueDrops; }
+  uint32_t accelQueueDrops() const { return _accelQueueDrops; }
 
   Utils::Timer timer;
 
@@ -95,6 +106,13 @@ private:
   float _real[COUNTER_COUNT];
   uint32_t _loop_last;
   int32_t _loop_time;
+  uint32_t _gyroSamples = 0;
+  uint32_t _gyroMinPeriod = 0;
+  uint32_t _gyroMaxPeriod = 0;
+  uint32_t _gyroMaxError = 0;
+  uint32_t _gyroLongGaps = 0;
+  uint32_t _gyroQueueDrops = 0;
+  uint32_t _accelQueueDrops = 0;
 };
 
 } // namespace Utils

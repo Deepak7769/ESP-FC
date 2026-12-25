@@ -41,14 +41,26 @@ int FAST_CODE_ATTR SensorManager::read()
 
   if (_model.state.loopTimer.syncTo(_model.state.gyro.timer))
   {
-    _model.appQueue.push(Event(EVENT_GYRO_READ));
+    const bool mixerDue =
+        _model.state.mixer.timer.syncTo(_model.state.loopTimer);
+
+    if (!_model.appQueue.push(Event(EVENT_GYRO_READ, mixerDue)))
+    {
+      _model.state.stats.recordGyroQueueDrop();
+    }
   }
 
   if (_model.state.accel.timer.syncTo(_model.state.gyro.timer))
   {
     _accel.update();
-    _model.appQueue.push(Event(EVENT_ACCEL_READ));
+
+    if (!_model.appQueue.push(Event(EVENT_ACCEL_READ)))
+    {
+      _model.state.stats.recordAccelQueueDrop();
+    }
+
     _model.state.mode.button = _button.update();
+
     return 1;
   }
 
@@ -85,18 +97,15 @@ int FAST_CODE_ATTR SensorManager::fusion()
   return 1;
 }
 
-// main task
+// Single-core gyro sampling.
 int FAST_CODE_ATTR SensorManager::update()
 {
-  _gyro.read();
-  return preLoop();
+  return _gyro.read();
 }
 
 // sub task
 int SensorManager::updateDelayed()
 {
-  _gyro.postLoop();
-
   // update at most one sensor besides gyro
   int status = 0;
   if (_model.state.accel.timer.syncTo(_model.state.gyro.timer))

@@ -17,6 +17,7 @@ Stats::Stats(): _loop_last(0), _loop_time(0)
     _sum[i] = 0;
     _count[i] = 0;
     _freq[i] = 0;
+    _real[i] = 0;
   }
 }
 
@@ -49,6 +50,7 @@ uint32_t Stats::loopTime() const
 void FAST_CODE_ATTR Stats::update()
 {
   if (!timer.check()) return;
+  if (timer.delta == 0) return;
   for (size_t i = 0; i < COUNTER_COUNT; i++)
   {
     _avg[i] = (float)(_sum[i] + (_count[i] >> 1)) / timer.delta;
@@ -106,12 +108,21 @@ float Stats::getTotalTime() const
 
 float Stats::getCpuLoad() const
 {
-  float cpu0 = getLoad(COUNTER_CPU_0);
-  float cpu1 = getLoad(COUNTER_CPU_1);
-  float maxLoad = std::max(cpu0, cpu1);
-  float minLoad = std::min(cpu0, cpu1);
-  float alpha = maxLoad / (minLoad + maxLoad);
-  return alpha * maxLoad + (1.f - alpha) * minLoad;
+  const float cpu0 = getLoad(COUNTER_CPU_0);
+  const float cpu1 = getLoad(COUNTER_CPU_1);
+
+  const float maxLoad = std::max(cpu0, cpu1);
+  const float minLoad = std::min(cpu0, cpu1);
+  const float totalLoad = minLoad + maxLoad;
+
+  if (totalLoad <= 0.0f)
+  {
+    return 0.0f;
+  }
+
+  const float alpha = maxLoad / totalLoad;
+
+  return alpha * maxLoad + (1.0f - alpha) * minLoad;
 }
 
 float Stats::getCpuTime() const
@@ -157,4 +168,54 @@ const char* Stats::getName(StatCounter c) const
   // clang-format on
 }
 
+void FAST_CODE_ATTR Stats::recordGyroPeriod(uint32_t actual, uint32_t target)
+{
+  if (target == 0) return;
+
+  if (_gyroSamples == 0 || actual < _gyroMinPeriod)
+  {
+    _gyroMinPeriod = actual;
+  }
+
+  if (actual > _gyroMaxPeriod)
+  {
+    _gyroMaxPeriod = actual;
+  }
+
+  const uint32_t error = actual >= target ? actual - target : target - actual;
+
+  if (error > _gyroMaxError)
+  {
+    _gyroMaxError = error;
+  }
+
+  if (actual >= target && actual - target >= target)
+  {
+    if (_gyroLongGaps != UINT32_MAX)
+    {
+      ++_gyroLongGaps;
+    }
+  }
+
+  if (_gyroSamples != UINT32_MAX)
+  {
+    ++_gyroSamples;
+  }
+}
+
+void FAST_CODE_ATTR Stats::recordGyroQueueDrop()
+{
+  if (_gyroQueueDrops != UINT32_MAX)
+  {
+    ++_gyroQueueDrops;
+  }
+}
+
+void FAST_CODE_ATTR Stats::recordAccelQueueDrop()
+{
+  if (_accelQueueDrops != UINT32_MAX)
+  {
+    ++_accelQueueDrops;
+  }
+}
 } // namespace Espfc::Utils

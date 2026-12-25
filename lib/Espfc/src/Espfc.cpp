@@ -35,6 +35,9 @@ int Espfc::begin()
   _blackbox.begin(); // requires _serial.begin(), _actuator.begin()
   _buzzer.begin();
 
+  _lastMixerTime = 0;
+  _mixerStarted = false;
+  _gyroTimingStarted = false;
   _model.state.buzzer.push(BUZZER_SYSTEM_INIT);
 
   _model.setConfigChangeListener([this](ModelChangeEvent event) {
@@ -49,65 +52,86 @@ int Espfc::begin()
 
 int FAST_CODE_ATTR Espfc::update(bool externalTrigger)
 {
+  auto& state = _model.state;
+  auto& gyroTimer = state.gyro.timer;
+
   if (externalTrigger)
   {
-    _model.state.gyro.timer.update();
+    gyroTimer.update();
   }
   else
   {
-    if (!_model.state.gyro.timer.check()) return 0;
+    if (!gyroTimer.checkPeriodic()) return 0;
   }
-  Utils::Stats::Measure measure(_model.state.stats, COUNTER_CPU_0);
+
+  Utils::Stats::Measure measure(state.stats, COUNTER_CPU_0);
+
+  if (_gyroTimingStarted)
+  {
+    state.stats.recordGyroPeriod(gyroTimer.delta, gyroTimer.interval);
+  }
+  else
+  {
+    _gyroTimingStarted = true;
+  }
 
   if constexpr (Hal::MULTI_CORE)
   {
     _sensor.read();
-    if (_model.state.input.timer.syncTo(_model.state.gyro.timer, 1u))
-    {
-      _input.update();
-    }
-    if (_model.state.actuatorTimer.check())
-    {
-      _actuator.update();
-    }
   }
   else
   {
     _sensor.update();
-    if (_model.state.loopTimer.syncTo(_model.state.gyro.timer))
+
+    if (state.loopTimer.syncTo(gyroTimer))
     {
+      _sensor.preLoop();
+
       _controller.update();
-      if (_model.state.mixer.timer.syncTo(_model.state.loopTimer))
+
+      if (state.mixer.timer.syncTo(state.loopTimer))
       {
         _mixer.update();
       }
+
       _blackbox.update();
-      if (_model.state.input.timer.syncTo(_model.state.gyro.timer, 1u))
-      {
-        _input.update();
-      }
-      if (_model.state.actuatorTimer.check())
-      {
-        _actuator.update();
-      }
+
+      _sensor.postLoop();
     }
+  }
+
+  // Receiver scheduling is independent of the PID divider.
+  if (state.input.timer.syncTo(gyroTimer, 1u))
+  {
+    _input.update();
+  }
+
+  // Arming and flight-mode processing use their own timer.
+  if (state.actuatorTimer.check())
+  {
+    _actuator.update();
+  }
+
+  if constexpr (!Hal::MULTI_CORE)
+  {
     _sensor.updateDelayed();
   }
 
   _serial.update();
   _buzzer.update();
-  _model.state.led.update();
-  _model.state.stats.update();
+  state.led.update();
+  state.stats.update();
 
   return 1;
 }
 
-// other task
+// Multicore control task.
 int FAST_CODE_ATTR Espfc::updateOther()
 {
   if constexpr (Hal::MULTI_CORE)
   {
     Event e;
+
     if (!_model.appQueue.pop(e))
     {
       return 0;
@@ -118,24 +142,39 @@ int FAST_CODE_ATTR Espfc::updateOther()
     switch (e.type)
     {
       case EVENT_GYRO_READ:
+      {
         _sensor.preLoop();
         _controller.update();
-        // skip mixer and bb if earlier than half cycle, possible delay in previous iteration,
-        // to keep space to receive dshot erpm frame, but process rest
-        if (_loop_next < micros())
+
+        const uint32_t now = micros();
+        const uint32_t minimumSpacing = _model.state.loopTimer.interval / 2;
+
+        const bool spacingReady =
+            !_mixerStarted || uint32_t(now - _lastMixerTime) > minimumSpacing;
+
+        if (e.mixerDue && spacingReady)
         {
-          _loop_next = micros() + _model.state.loopTimer.interval / 2;
+          _lastMixerTime = now;
+          _mixerStarted = true;
+
           _mixer.update();
+        }
+
+        if (spacingReady)
+        {
           _blackbox.update();
         }
+
         _sensor.postLoop();
         break;
+      }
+
       case EVENT_ACCEL_READ:
         _sensor.fusion();
         break;
+
       default:
         break;
-        // nothing
     }
   }
 

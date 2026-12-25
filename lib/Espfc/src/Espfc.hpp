@@ -46,7 +46,9 @@ private:
   Blackbox::Blackbox _blackbox;
   Connect::Buzzer _buzzer;
   SerialManager _serial;
-  uint32_t _loop_next;
+  uint32_t _lastMixerTime = 0;
+  bool _mixerStarted = false;
+  bool _gyroTimingStarted = false;
 };
 
 } // namespace Espfc

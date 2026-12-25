@@ -1524,6 +1524,43 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     s.print(_model.state.stats.getCpuLoad(), 1);
     s.print("%");
     s.println();
+    const auto& timing = _model.state.stats;
+
+    s.println();
+    s.println("Scheduler diagnostics");
+
+    s.print("Gyro target period (us): ");
+    s.println(_model.state.gyro.timer.interval);
+
+    s.print("PID target period (us): ");
+    s.println(_model.state.loopTimer.interval);
+
+    s.print("Mixer target period (us): ");
+    s.println(_model.state.mixer.timer.interval);
+
+    s.print("Receiver target rate (Hz): ");
+    s.println(_model.state.input.timer.rate);
+
+    s.print("Gyro timing samples: ");
+    s.println(timing.gyroSamples());
+
+    s.print("Minimum gyro period (us): ");
+    s.println(timing.gyroMinPeriod());
+
+    s.print("Maximum gyro period (us): ");
+    s.println(timing.gyroMaxPeriod());
+
+    s.print("Maximum gyro period error (us): ");
+    s.println(timing.gyroMaxError());
+
+    s.print("Gyro long gaps: ");
+    s.println(timing.gyroLongGaps());
+
+    s.print("Dropped gyro events: ");
+    s.println(timing.gyroQueueDrops());
+
+    s.print("Dropped accelerometer events: ");
+    s.println(timing.accelQueueDrops());
   }
   else if (std::strcmp(cmd.args[0], "reboot") == 0 || std::strcmp(cmd.args[0], "exit") == 0)
   {
