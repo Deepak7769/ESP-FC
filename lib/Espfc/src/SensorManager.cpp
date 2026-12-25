@@ -35,52 +35,21 @@ int SensorManager::reload(ModelChangeEvent event)
   return 1;
 }
 
-int FAST_CODE_ATTR SensorManager::read()
-{
-  _gyro.read();
 
-  if (_model.state.loopTimer.syncTo(_model.state.gyro.timer))
-  {
-    const bool mixerDue =
-        _model.state.mixer.timer.syncTo(_model.state.loopTimer);
-
-    if (!_model.appQueue.push(Event(EVENT_GYRO_READ, mixerDue)))
-    {
-      _model.state.stats.recordGyroQueueDrop();
-    }
-  }
-
-  if (_model.state.accel.timer.syncTo(_model.state.gyro.timer))
-  {
-    _accel.update();
-
-    if (!_model.appQueue.push(Event(EVENT_ACCEL_READ)))
-    {
-      _model.state.stats.recordAccelQueueDrop();
-    }
-
-    _model.state.mode.button = _button.update();
-
-    return 1;
-  }
-
-  if (_mag.update()) return 1;
-
-  if (_baro.update()) return 1;
-
-  if (_voltage.update()) return 1;
-
-  return 0;
-}
 
 int FAST_CODE_ATTR SensorManager::preLoop()
 {
-  _gyro.filter();
+  if (!_gyro.filter())
+  {
+    return 0;
+  }
+
   if (_model.state.gyro.biasSamples == 0)
   {
     _model.state.gyro.biasSamples = -1;
     _fusion.restoreGain();
   }
+
   return 1;
 }
 
@@ -97,38 +66,40 @@ int FAST_CODE_ATTR SensorManager::fusion()
   return 1;
 }
 
-// Single-core gyro sampling.
 int FAST_CODE_ATTR SensorManager::update()
 {
   return _gyro.read();
 }
 
-// sub task
-int SensorManager::updateDelayed()
+int SensorManager::updateDelayed(bool gyroValid)
 {
-  // update at most one sensor besides gyro
   int status = 0;
+  bool accelValid = false;
+
   if (_model.state.accel.timer.syncTo(_model.state.gyro.timer))
   {
-    _accel.update();
+    accelValid = _accel.update() != 0;
+
+    if (_model.accelActive() && !accelValid)
+    {
+      Utils::GyroHealth::add(_model.state.gyro.health.accelErrors);
+    }
+
     _model.state.mode.button = _button.update();
     status = 1;
   }
 
-  // delay imu update to next cycle
-  if (_fusionUpdate)
+  if (_fusionUpdate && gyroValid)
   {
-    _fusionUpdate = false;
     fusion();
   }
-  _fusionUpdate = status;
+
+  _fusionUpdate = accelValid && gyroValid;
 
   if (status) return 1;
 
   if (_mag.update()) return 1;
-
   if (_baro.update()) return 1;
-
   if (_voltage.update()) return 0;
 
   return 0;

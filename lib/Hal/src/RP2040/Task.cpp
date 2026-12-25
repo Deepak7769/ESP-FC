@@ -35,9 +35,21 @@ bool __not_in_flash_func(Task::notifyFromIsr)(Handle handle)
   return woken == pdTRUE;
 }
 
-void __not_in_flash_func(Task::waitNotify)()
+uint32_t __not_in_flash_func(Task::waitNotify)(uint32_t timeoutMs)
 {
-  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  TickType_t ticks = pdMS_TO_TICKS(timeoutMs);
+
+  if (ticks == 0)
+  {
+    ticks = 1;
+  }
+
+  return ulTaskNotifyTake(pdTRUE, ticks);
+}
+
+void Task::idle()
+{
+  vTaskDelay(1);
 }
 
 void Task::exitCurrent()

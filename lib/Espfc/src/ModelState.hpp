@@ -10,6 +10,7 @@
 #include "ModelConfig.hpp"
 #include "Stream/ReadWritable.hpp"
 #include "Utils/Filter.hpp"
+#include "Utils/GyroHealth.hpp"
 #include "Utils/SeqLockWrapper.hpp"
 #include "Utils/Stats.hpp"
 #include "Utils/Timer.hpp"
@@ -253,6 +254,8 @@ struct GyroState
   bool present;
   int32_t rate;
   int32_t clock = 1000;
+
+Utils::GyroHealth health{};
 
   VectorInt16 raw;
   VectorFloat adc;

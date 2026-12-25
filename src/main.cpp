@@ -1,10 +1,11 @@
 #include <Espfc.hpp>
+#include <Hal/Board.hpp>
 #include <Hal/FastCode.hpp>
 #include <Hal/Platform.hpp>
 #include <Hal/Task.hpp>
+#include <atomic>
 
 #if defined(ESPFC_HAL_C_LINKAGE_ENTRY)
-// pico expects C-style linkage
 extern "C" void setup();
 extern "C" void loop();
 extern "C" void setup1();
@@ -14,45 +15,101 @@ extern "C" void loop1();
 Espfc::Espfc espfc;
 
 #if ESPFC_HAL_CORE_COUNT > 1
+
+static std::atomic<bool> setupDone{false};
+
 #if defined(ESPFC_HAL_FREE_RTOS)
 
-// RTOS multicore, gyro loop is triggered by the hardware timer interrupt
 using Hal::Task;
 
 Task::Handle gyroTaskHandle = nullptr;
 
-bool ISR_CODE_ATTR gyroTimerIsr(void* args)
+bool ISR_CODE_ATTR gyroTimerIsr(void*)
 {
   return Task::notifyFromIsr(gyroTaskHandle);
 }
 
-void gyroTask(void* pvParameters)
+void gyroTask(void*)
 {
   gyroTaskHandle = Task::currentHandle();
-  espfc.begin();
-  espfc.beginGyroTimer(gyroTimerIsr);
+
+  if (!gyroTaskHandle)
+  {
+    Hal::abort("Gyro task handle unavailable");
+  }
+
+  if (!espfc.begin())
+  {
+    Hal::abort("Flight initialization failed");
+  }
+
+  if (!espfc.beginGyroTimer(gyroTimerIsr))
+  {
+    Hal::abort("Gyro timer initialization failed");
+  }
+
+  setupDone.store(true, std::memory_order_release);
+
   while (true)
   {
-    Task::waitNotify(); // wait for timer isr notification
-    espfc.update(true);
+    const uint32_t notifications = Task::waitNotify(20);
+
+    if (notifications == 0)
+    {
+      espfc.timerTimeout();
+      continue;
+    }
+
+    espfc.update(true, notifications);
   }
 }
 
-void pidTask(void* pvParameters)
+void backgroundTask(void*)
 {
+  while (!setupDone.load(std::memory_order_acquire))
+  {
+    Task::idle();
+  }
+
   while (true)
   {
-    espfc.updateOther();
+    if (!espfc.updateOther())
+    {
+      Task::idle();
+    }
   }
 }
 
 void setup()
 {
-  Task::disableIdleWatchdog();
-  espfc.load();
-  Task::create(gyroTask, "gyroTask", 8192, nullptr, Task::Priority::High, 1);
-  Task::create(pidTask, "pidTask", 8192, nullptr, Task::Priority::Low, 0);
-  Task::exitCurrent(); // delete arduino loop task
+  if (!espfc.load())
+  {
+    Hal::abort("Configuration loading failed");
+  }
+
+  if (!Task::create(
+          backgroundTask,
+          "backgroundTask",
+          8192,
+          nullptr,
+          Task::Priority::Low,
+          0))
+  {
+    Hal::abort("Background task creation failed");
+  }
+
+  if (!Task::create(
+          gyroTask,
+          "gyroTask",
+          8192,
+          nullptr,
+          Task::Priority::High,
+          1))
+  {
+    Hal::abort("Gyro task creation failed");
+  }
+
+  Task::exitCurrent();
 }
 
 void loop() {}
@@ -60,15 +117,15 @@ void loop() {}
 #elif defined(ESPFC_HAL_MULTI_CORE_RP2040)
 
 bool core1_separate_stack = true;
-volatile bool setup_done = false;
 
-// RP2040 multicore
-// TODO: https://emalliab.wordpress.com/2021/04/18/raspberry-pi-pico-arduino-core-and-timers/
 void setup()
 {
-  espfc.load();
-  espfc.begin();
-  setup_done = true;
+  if (!espfc.load() || !espfc.begin())
+  {
+    Hal::abort("Flight initialization failed");
+  }
+
+  setupDone.store(true, std::memory_order_release);
 }
 
 void loop()
@@ -76,34 +133,33 @@ void loop()
   espfc.update();
 }
 
-void setup1()
-{
-  while (!setup_done)
-    ;
-}
+void setup1() {}
 
 void loop1()
 {
-  espfc.updateOther();
+  if (setupDone.load(std::memory_order_acquire))
+  {
+    espfc.updateOther();
+  }
 }
 
 #else
-#error "No RTOS defined for multicore board"
+#error "No supported multicore implementation"
 #endif
 
 #else
 
-// single core
 void setup()
 {
-  espfc.load();
-  espfc.begin();
+  if (!espfc.load() || !espfc.begin())
+  {
+    Hal::abort("Flight initialization failed");
+  }
 }
 
 void loop()
 {
   espfc.update();
-  espfc.updateOther();
 }
 
 #endif

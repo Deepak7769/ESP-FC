@@ -33,7 +33,7 @@ public:
 private:
   void calibrate();
 
-  Utils::Sma<VectorFloat, 8> _sma;
+  Utils::Sma<VectorFloat, 16> _sma;
   Utils::Sma<VectorFloat, 8> _dyn_notch_sma;
   size_t _dyn_notch_denom;
   size_t _dyn_notch_count;

@@ -14,8 +14,18 @@ Sma<SampleType, MaxSize>::Sma(): _idx(0), _count(MaxSize)
 template<typename SampleType, size_t MaxSize>
 void Sma<SampleType, MaxSize>::begin(size_t count)
 {
-  _count = std::min(count, MaxSize);
-  _inv_count = 1.f / _count;
+  static_assert(MaxSize > 0, "SMA requires a non-empty window");
+
+  _count = std::clamp<size_t>(count, 1, MaxSize);
+  _inv_count = 1.0f / _count;
+
+  _idx = 0;
+  _sum = SampleType{};
+
+  for (size_t i = 0; i < MaxSize; ++i)
+  {
+    _samples[i] = SampleType{};
+  }
 }
 
 template<typename SampleType, size_t MaxSize>

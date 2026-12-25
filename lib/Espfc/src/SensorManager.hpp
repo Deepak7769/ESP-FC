@@ -18,14 +18,13 @@ public:
   SensorManager(Model& model);
 
   int begin();
-  int read();
   int preLoop();
   int postLoop();
   int fusion();
   // main task
   int update();
   // sub task
-  int updateDelayed();
+  int updateDelayed(bool gyroValid);
 
   int reload(ModelChangeEvent event);
 

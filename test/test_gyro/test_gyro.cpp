@@ -328,9 +328,184 @@ void test_lsm6dso_type_and_rate()
   TEST_ASSERT_EQUAL_INT(6664, dev.getRate());
 }
 
+void test_mpu6500_valid_configuration()
+{
+  MockBusDevice bus;
+  GyroMPU6500 dev;
+
+  dev.setBus(&bus, 0x68);
+  dev.setDLPFMode(0);
+
+  bus.readRegs[0x75] = 0x70;
+  bus.readRegs[0x1A] = 0x00;
+  bus.readRegs[0x1B] = 0x18;
+  bus.readRegs[0x1C] = 0x18;
+
+  TEST_ASSERT_TRUE(dev.verifyConfiguration());
+}
+
+void test_mpu6500_invalid_gyro_range()
+{
+  MockBusDevice bus;
+  GyroMPU6500 dev;
+
+  dev.setBus(&bus, 0x68);
+  dev.setDLPFMode(0);
+
+  bus.readRegs[0x75] = 0x70;
+  bus.readRegs[0x1A] = 0x00;
+  bus.readRegs[0x1B] = 0x00;
+  bus.readRegs[0x1C] = 0x18;
+
+  TEST_ASSERT_FALSE(dev.verifyConfiguration());
+}
+
+void test_mpu6500_invalid_accel_range()
+{
+  MockBusDevice bus;
+  GyroMPU6500 dev;
+
+  dev.setBus(&bus, 0x68);
+  dev.setDLPFMode(0);
+
+  bus.readRegs[0x75] = 0x70;
+  bus.readRegs[0x1A] = 0x00;
+  bus.readRegs[0x1B] = 0x18;
+  bus.readRegs[0x1C] = 0x00;
+
+  TEST_ASSERT_FALSE(dev.verifyConfiguration());
+}
+
+void test_mpu6500_invalid_dlpf()
+{
+  MockBusDevice bus;
+  GyroMPU6500 dev;
+
+  dev.setBus(&bus, 0x68);
+  dev.setDLPFMode(3);
+
+  bus.readRegs[0x75] = 0x70;
+  bus.readRegs[0x1A] = 0x00;
+  bus.readRegs[0x1B] = 0x18;
+  bus.readRegs[0x1C] = 0x18;
+
+  TEST_ASSERT_FALSE(dev.verifyConfiguration());
+}
+
+void test_mpu6500_failed_read_preserves_sample()
+{
+  MockBusDevice bus;
+  GyroMPU6500 dev;
+
+  dev.setBus(&bus, 0x68);
+
+  VectorInt16 sample(100, 200, 300);
+
+  bus.failRead = true;
+
+  TEST_ASSERT_EQUAL_INT(0, dev.readGyro(sample));
+
+  TEST_ASSERT_EQUAL_INT16(100, sample.x);
+  TEST_ASSERT_EQUAL_INT16(200, sample.y);
+  TEST_ASSERT_EQUAL_INT16(300, sample.z);
+}
+
+void test_mpu6500_spi_disconnected_low()
+{
+  MockBusDevice bus;
+  GyroMPU6500 dev;
+
+  bus.type = BUS_SPI;
+
+  dev.setBus(&bus, 5);
+
+  VectorInt16 sample(100, 200, 300);
+
+  bus.readRegs[0x75] = 0x00;
+
+  TEST_ASSERT_EQUAL_INT(0, dev.readGyro(sample));
+
+  TEST_ASSERT_EQUAL_INT16(100, sample.x);
+}
+
+void test_mpu6500_spi_disconnected_high()
+{
+  MockBusDevice bus;
+  GyroMPU6500 dev;
+
+  bus.type = BUS_SPI;
+
+  dev.setBus(&bus, 5);
+
+  for (size_t i = 0x43; i <= 0x48; ++i)
+  {
+    bus.readRegs[i] = 0xff;
+  }
+
+  bus.readRegs[0x75] = 0xff;
+
+  VectorInt16 sample{};
+
+  TEST_ASSERT_EQUAL_INT(0, dev.readGyro(sample));
+}
+
+void test_mpu6500_zero_rotation_valid()
+{
+  MockBusDevice bus;
+  GyroMPU6500 dev;
+
+  bus.type = BUS_SPI;
+
+  dev.setBus(&bus, 5);
+
+  bus.readRegs[0x75] = 0x70;
+
+  VectorInt16 sample{};
+
+  TEST_ASSERT_EQUAL_INT(1, dev.readGyro(sample));
+
+  TEST_ASSERT_EQUAL_INT16(0, sample.x);
+  TEST_ASSERT_EQUAL_INT16(0, sample.y);
+  TEST_ASSERT_EQUAL_INT16(0, sample.z);
+}
+
+void test_mpu6500_signed_axis_values()
+{
+  MockBusDevice bus;
+  GyroMPU6500 dev;
+
+  dev.setBus(&bus, 0x68);
+
+  bus.readRegs[0x43] = 0x7f;
+  bus.readRegs[0x44] = 0xff;
+
+  bus.readRegs[0x45] = 0x80;
+  bus.readRegs[0x46] = 0x00;
+
+  bus.readRegs[0x47] = 0xff;
+  bus.readRegs[0x48] = 0xfe;
+
+  VectorInt16 sample{};
+
+  TEST_ASSERT_EQUAL_INT(1, dev.readGyro(sample));
+
+  TEST_ASSERT_EQUAL_INT16(32767, sample.x);
+  TEST_ASSERT_EQUAL_INT16(-32768, sample.y);
+  TEST_ASSERT_EQUAL_INT16(-2, sample.z);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_mpu6500_valid_configuration);
+RUN_TEST(test_mpu6500_invalid_gyro_range);
+RUN_TEST(test_mpu6500_invalid_accel_range);
+RUN_TEST(test_mpu6500_invalid_dlpf);
+RUN_TEST(test_mpu6500_failed_read_preserves_sample);
+RUN_TEST(test_mpu6500_spi_disconnected_low);
+RUN_TEST(test_mpu6500_spi_disconnected_high);
+RUN_TEST(test_mpu6500_zero_rotation_valid);
+RUN_TEST(test_mpu6500_signed_axis_values);
   RUN_TEST(test_whoami_match);
   RUN_TEST(test_whoami_mismatch);
   RUN_TEST(test_chip_id_is_empty_before_connection);

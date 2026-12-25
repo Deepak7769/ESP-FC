@@ -1786,6 +1786,10 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       break;
 
     case MSP_SET_MOTOR:
+      if (_model.state.gyro.health.fault)
+{
+  break;
+}
       if (!hasPayload(m, r, 2)) break;
       if (_model.isFeatureActive(FEATURE_GPS) && _model.config.blackbox.mode > 0)
       {

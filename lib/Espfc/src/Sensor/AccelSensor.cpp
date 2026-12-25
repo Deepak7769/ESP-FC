@@ -75,13 +75,23 @@ int FAST_CODE_ATTR AccelSensor::update()
 
 int FAST_CODE_ATTR AccelSensor::read()
 {
-  if (!_model.accelActive())
+  if (!_model.accelActive() || !_gyro)
   {
     return 0;
   }
 
-  Utils::Stats::Measure measure(_model.state.stats, COUNTER_ACCEL_READ);
-  _gyro->readAccel(_model.state.accel.raw);
+  Utils::Stats::Measure measure(
+      _model.state.stats,
+      COUNTER_ACCEL_READ);
+
+  VectorInt16 raw{};
+
+  if (_gyro->readAccel(raw) != 1)
+  {
+    return 0;
+  }
+
+  _model.state.accel.raw = raw;
 
   return 1;
 }

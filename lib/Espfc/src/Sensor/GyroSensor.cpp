@@ -1,5 +1,6 @@
 
 #include "Sensor/GyroSensor.hpp"
+#include <cmath>
 #include "Hal/FastCode.hpp"
 #include "Hal/Platform.hpp"
 #include "Hal/Time.hpp"
@@ -17,13 +18,48 @@ GyroSensor::~GyroSensor() {}
 
 int GyroSensor::begin()
 {
-  _gyro = _model.state.gyro.dev;
-  if (!_gyro) return 0;
+auto& gyro = _model.state.gyro;
 
-  _gyro->setDLPFMode(_model.config.gyro.dlpf);
-  _gyro->setRate(_gyro->getRate());
+gyro.health = {};
 
-  reload(MODEL_CHANGE_FILTER);
+_gyro = gyro.dev;
+
+if (!_gyro)
+{
+  _model.setArmingDisabled(ARMING_DISABLED_NO_GYRO, true);
+  return 0;
+}
+
+_gyro->setDLPFMode(_model.config.gyro.dlpf);
+
+const int deviceRate = _gyro->getRate();
+
+if (deviceRate <= 0 ||
+    gyro.timer.rate == 0 ||
+    _model.state.loopTimer.rate == 0)
+{
+  gyro.health.fault = true;
+
+  _model.setArmingDisabled(ARMING_DISABLED_NO_GYRO, true);
+
+  return 0;
+}
+
+_gyro->setRate(deviceRate);
+
+if (!_gyro->verifyConfiguration())
+{
+  gyro.health.fault = true;
+
+  _model.setArmingDisabled(ARMING_DISABLED_NO_GYRO, true);
+  _model.setRebootRequired();
+
+  return 0;
+}
+
+gyro.health.configured = true;
+
+reload(MODEL_CHANGE_FILTER);
 
   _model.state.gyro.calibrationState = CALIBRATION_START; // calibrate gyro on start
   _model.state.gyro.calibrationRate = _model.state.loopTimer.rate;
@@ -102,12 +138,19 @@ int GyroSensor::reload(ModelChangeEvent event)
         {
           for (size_t p = 0; p < _dyn_notch_count; p++)
           {
-            gyroState.dynNotchFilter[p][i].begin(FilterConfig(FILTER_NOTCH_DF1, 400, 380), gyroFilterRate);
+            gyroState.dynNotchFilter[p][i].begin(
+    FilterConfig(FILTER_NOTCH_DF1, 400, 380),
+    loopFilterRate);
           }
         }
         // static notches
-        gyroState.notch1Filter[i].begin(_model.config.gyro.notch1Filter, gyroFilterRate);
-        gyroState.notch2Filter[i].begin(_model.config.gyro.notch2Filter, gyroFilterRate);
+        gyroState.notch1Filter[i].begin(
+    _model.config.gyro.notch1Filter,
+    loopFilterRate);
+
+gyroState.notch2Filter[i].begin(
+    _model.config.gyro.notch2Filter,
+    loopFilterRate);
 
 #ifdef ESPFC_HAL_DSP
         _fft[i].begin(_model.state.loopTimer.rate / _dyn_notch_denom, _model.config.gyro.dynamicFilter, i);
@@ -125,23 +168,67 @@ int GyroSensor::reload(ModelChangeEvent event)
 
 int FAST_CODE_ATTR GyroSensor::read()
 {
-  if (!_model.gyroActive()) return 0;
+  auto& gyro = _model.state.gyro;
 
-  Utils::Stats::Measure measure(_model.state.stats, COUNTER_GYRO_READ);
+  if (!_model.gyroActive() ||
+      !_gyro ||
+      !gyro.health.configured)
+  {
+    return 0;
+  }
 
-  _gyro->readGyro(_model.state.gyro.raw);
+  Utils::Stats::Measure measure(
+      _model.state.stats,
+      COUNTER_GYRO_READ);
 
-  VectorFloat input = static_cast<VectorFloat>(_model.state.gyro.raw) * _model.state.gyro.scale;
+  const uint32_t start = micros();
+
+  VectorInt16 raw{};
+
+  const int result = _gyro->readGyro(raw);
+
+  const uint32_t duration = uint32_t(micros() - start);
+
+  if (duration > gyro.health.maxReadTime)
+  {
+    gyro.health.maxReadTime = duration;
+  }
+
+  if (result != 1)
+  {
+    return 0;
+  }
+
+  VectorFloat input = static_cast<VectorFloat>(raw) * gyro.scale;
+
   align(input, _model.config.gyro.align);
+
   input = _model.state.boardAlignment.apply(input);
+
+  if (!std::isfinite(input.x) ||
+      !std::isfinite(input.y) ||
+      !std::isfinite(input.z))
+  {
+    return 0;
+  }
+
+  gyro.raw = raw;
 
   if (_model.config.gyro.filter3.freq)
   {
-    _model.state.gyro.sampled = Utils::applyFilter(_model.state.gyro.filter3, input);
+    gyro.sampled = Utils::applyFilter(gyro.filter3, input);
   }
   else
   {
-    _model.state.gyro.sampled = _sma.update(input);
+    gyro.sampled = _sma.update(input);
+  }
+
+  if (!std::isfinite(gyro.sampled.x) ||
+      !std::isfinite(gyro.sampled.y) ||
+      !std::isfinite(gyro.sampled.z))
+  {
+    gyro.health.fault = true;
+    return 0;
   }
 
   return 1;

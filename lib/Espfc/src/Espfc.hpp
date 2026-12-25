@@ -3,6 +3,8 @@
 #include "Blackbox/Blackbox.hpp"
 #include "Connect/Buzzer.hpp"
 #include "Control/Actuator.hpp"
+#include "Event.hpp"
+#include "Utils/GyroHealth.hpp"
 #include "Control/Controller.hpp"
 #include "Hardware.hpp"
 #include "Input.hpp"
@@ -21,8 +23,9 @@ public:
 
   int load();
   int begin();
-  int update(bool externalTrigger = false);
+  int update(bool externalTrigger = false, uint32_t notifications = 1);
   int updateOther();
+  void timerTimeout();
 
   int getGyroInterval() const
   {
@@ -49,6 +52,17 @@ private:
   uint32_t _lastMixerTime = 0;
   bool _mixerStarted = false;
   bool _gyroTimingStarted = false;
+
+  TimingQueue _timingQueue;
+  TimingResultQueue _timingResults;
+
+  Utils::ErrorWindow _backgroundWindow{};
+  Utils::ErrorWindow _inlineWindow{};
+
+  uint32_t _backgroundDrops = 0;
+
+  void processTiming(uint32_t actual, uint32_t target);
+  void handleGyroFault();
 };
 
 } // namespace Espfc

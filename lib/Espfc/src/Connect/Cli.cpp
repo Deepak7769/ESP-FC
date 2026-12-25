@@ -6,6 +6,7 @@
 #include "Hardware.hpp"
 #include "Utils/Filter.hpp"
 #include "msp/msp_protocol.h"
+#include "Hal/Time.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstring>
@@ -1556,11 +1557,77 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     s.print("Gyro long gaps: ");
     s.println(timing.gyroLongGaps());
 
-    s.print("Dropped gyro events: ");
-    s.println(timing.gyroQueueDrops());
+const auto& health = _model.state.gyro.health;
 
-    s.print("Dropped accelerometer events: ");
-    s.println(timing.accelQueueDrops());
+s.println();
+s.println("Gyroscope acquisition");
+
+s.print("Gyro configured: ");
+s.println(health.configured ? "YES" : "NO");
+
+s.print("Latest gyro read valid: ");
+s.println(health.valid ? "YES" : "NO");
+
+s.print("Gyro control ready: ");
+s.println(health.ready() ? "YES" : "NO");
+
+s.print("Gyro fault latched: ");
+s.println(health.fault ? "YES" : "NO");
+
+s.print("Successful gyro reads: ");
+s.println(health.good);
+
+s.print("Failed gyro reads: ");
+s.println(health.bad);
+
+s.print("Rejected control cycles: ");
+s.println(health.rejected);
+
+s.print("Accelerometer read failures: ");
+s.println(health.accelErrors);
+
+s.print("Maximum gyro read time (us): ");
+s.println(health.maxReadTime);
+
+s.print("Latest gyro sample age (us): ");
+
+if (health.good)
+{
+  s.println(uint32_t(micros() - health.last));
+}
+else
+{
+  s.println("N/A");
+}
+
+s.println();
+s.println("Multicore synchronization");
+
+s.print("Flight-state owners: ");
+s.println(1);
+
+s.print("Missed gyro notifications: ");
+s.println(health.missed);
+
+s.print("Gyro timer timeouts: ");
+s.println(health.timeouts);
+
+s.print("Dropped timing samples: ");
+s.println(timing.gyroQueueDrops());
+
+s.print("Dropped timing results: ");
+s.println(health.resultDrops);
+
+s.print("Mean gyro timing error (us): ");
+
+if (health.meanAvailable)
+{
+  s.println(health.meanError);
+}
+else
+{
+  s.println("N/A");
+}
   }
   else if (std::strcmp(cmd.args[0], "reboot") == 0 || std::strcmp(cmd.args[0], "exit") == 0)
   {

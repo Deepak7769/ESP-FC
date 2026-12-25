@@ -110,7 +110,10 @@ void test_hal_task()
   TEST_ASSERT_NULL(Hal::Task::currentHandle());
   TEST_ASSERT_FALSE(Hal::Task::notifyFromIsr(nullptr));
 
-  Hal::Task::waitNotify();
+  TEST_ASSERT_EQUAL_UINT32(0, Hal::Task::waitNotify());
+TEST_ASSERT_EQUAL_UINT32(0, Hal::Task::waitNotify(20));
+
+Hal::Task::idle();
   Hal::Task::exitCurrent();
   Hal::Task::disableIdleWatchdog();
   TEST_PASS();

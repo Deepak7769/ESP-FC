@@ -93,6 +93,11 @@ int Mixer::begin()
 
 int FAST_CODE_ATTR Mixer::update()
 {
+  if (_model.state.gyro.health.fault)
+{
+  writeSafeOutput();
+  return 0;
+}
   uint32_t startTime = micros();
 
   float outputs[OUTPUT_CHANNELS];
@@ -287,6 +292,40 @@ void FAST_CODE_ATTR Mixer::writeOutput(const MixerConfig& mixer, float* out)
     else
     {
       if (_motor) _motor->write(i, _model.state.output.us[i]);
+    }
+  }
+
+  if (_motor) _motor->apply();
+  if (_servo) _servo->apply();
+}
+
+void FAST_CODE_ATTR Mixer::writeSafeOutput()
+{
+  for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
+  {
+    const auto& channel = _model.config.output.channel[i];
+
+    const int16_t value =
+        channel.servo
+            ? channel.neutral
+            : _model.config.output.minCommand;
+
+    _model.state.output.us[i] = value;
+    _model.state.output.disarmed[i] = value;
+
+    if (channel.servo)
+    {
+      if (_servo)
+      {
+        _servo->write(i, value);
+      }
+    }
+    else
+    {
+      if (_motor)
+      {
+        _motor->write(i, value);
+      }
     }
   }
 

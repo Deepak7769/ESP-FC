@@ -67,7 +67,6 @@ public:
     state.mode.disarmReason = r;
     clearMode(MODE_ARMED);
     clearMode(MODE_AIRMODE);
-    appQueue.push(Event(EVENT_DISARM));
   }
 
   bool isFeatureActive(Feature feature) const
@@ -627,7 +626,6 @@ public:
   ModelConfig config;
   ModelState state;
   Utils::Logger logger;
-  EventQueue appQueue;
 
   void logStorageResult()
   {

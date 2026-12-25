@@ -35,15 +35,42 @@ bool HwTimer::begin(uint32_t intervalUs, Callback callback, void* arg)
       .auto_reload = TIMER_AUTORELOAD_EN,
       .divider = 80, // 1MHz tick from 80MHz APB clock
   };
-  if (timer_init(group, idx, &config) != ESP_OK) return false;
-  timer_set_counter_value(group, idx, 0);
-  timer_set_alarm_value(group, idx, _interval);
-  timer_isr_callback_add(group, idx, _callback, _arg, ESP_INTR_FLAG_IRAM);
-  timer_enable_intr(group, idx);
-  timer_start(group, idx);
+if (timer_init(group, idx, &config) != ESP_OK)
+{
+  return false;
+}
 
-  _running = true;
-  return true;
+if (timer_set_counter_value(group, idx, 0) != ESP_OK ||
+    timer_set_alarm_value(group, idx, _interval) != ESP_OK)
+{
+  timer_deinit(group, idx);
+  return false;
+}
+
+if (timer_isr_callback_add(
+        group,
+        idx,
+        _callback,
+        _arg,
+        ESP_INTR_FLAG_IRAM) != ESP_OK)
+{
+  timer_deinit(group, idx);
+  return false;
+}
+
+if (timer_enable_intr(group, idx) != ESP_OK ||
+    timer_start(group, idx) != ESP_OK)
+{
+  timer_pause(group, idx);
+  timer_disable_intr(group, idx);
+  timer_isr_callback_remove(group, idx);
+  timer_deinit(group, idx);
+  return false;
+}
+
+_running = true;
+
+return true;
 }
 
 void HwTimer::end()

@@ -88,13 +88,25 @@ void Actuator::updateArmingDisabled()
   int errors = _model.state.i2cErrorDelta;
   _model.state.i2cErrorDelta = 0;
 
-  _model.setArmingDisabled(ARMING_DISABLED_NO_GYRO, !_model.state.gyro.present || errors);
+ const auto& gyro = _model.state.gyro;
+
+const bool gyroUnavailable =
+    !_model.gyroActive() ||
+    !gyro.health.ready() ||
+    errors != 0;
+
+_model.setArmingDisabled(
+    ARMING_DISABLED_NO_GYRO,
+    gyroUnavailable);
   _model.setArmingDisabled(ARMING_DISABLED_FAILSAFE, _model.state.failsafe.phase != FC_FAILSAFE_IDLE);
   _model.setArmingDisabled(ARMING_DISABLED_RX_FAILSAFE, _model.state.input.rxLoss || _model.state.input.rxFailSafe);
   _model.setArmingDisabled(ARMING_DISABLED_THROTTLE, !_model.isThrottleLow());
   _model.setArmingDisabled(ARMING_DISABLED_CALIBRATING, _model.calibrationActive());
   _model.setArmingDisabled(ARMING_DISABLED_MOTOR_PROTOCOL, _model.config.output.protocol == Hal::ESC_PROTOCOL_DISABLED);
-  _model.setArmingDisabled(ARMING_DISABLED_REBOOT_REQUIRED, _model.state.mode.rescueConfigMode == RESCUE_CONFIG_ACTIVE);
+  _model.setArmingDisabled(
+    ARMING_DISABLED_REBOOT_REQUIRED,
+    _model.getRebootRequired() ||
+    _model.state.mode.rescueConfigMode == RESCUE_CONFIG_ACTIVE);
 
   // Check small angle - prevent arming if tilted beyond configured angle
   if (_model.config.arming.smallAngle < 180.0f && _model.accelActive())
@@ -167,7 +179,9 @@ bool Actuator::canActivateMode(FlightMode mode)
   switch (mode)
   {
     case MODE_ARMED:
-      return !_model.armingDisabled() && _model.isThrottleLow();
+  return !_model.armingDisabled() &&
+         _model.isThrottleLow() &&
+         _model.state.gyro.health.ready();
     case MODE_ANGLE:
       return _model.accelActive();
     case MODE_AIRMODE:

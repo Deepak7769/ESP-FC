@@ -12,6 +12,9 @@ public:
   void setDLPFMode(uint8_t mode) override;
 
   bool testConnection() override;
+  bool verifyConfiguration() override;
+
+  int readGyro(VectorInt16& v) override;
 };
 
 } // namespace Espfc::Device::Gyro

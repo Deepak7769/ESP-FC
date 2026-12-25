@@ -19,7 +19,12 @@ bool Task::notifyFromIsr(Handle handle)
   return false;
 }
 
-void Task::waitNotify() {}
+uint32_t Task::waitNotify(uint32_t)
+{
+  return 0;
+}
+
+void Task::idle() {}
 
 void Task::exitCurrent() {}
 

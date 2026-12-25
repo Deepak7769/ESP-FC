@@ -16,7 +16,8 @@ int Espfc::load()
 {
   PIN_DEBUG_INIT();
   _model.load();
-  _model.appQueue.begin();
+  _timingQueue.begin();
+  _timingResults.begin();
   return 1;
 }
 
@@ -38,6 +39,9 @@ int Espfc::begin()
   _lastMixerTime = 0;
   _mixerStarted = false;
   _gyroTimingStarted = false;
+  _backgroundWindow = {};
+  _inlineWindow = {};
+  _backgroundDrops = 0;
   _model.state.buzzer.push(BUZZER_SYSTEM_INIT);
 
   _model.setConfigChangeListener([this](ModelChangeEvent event) {
@@ -50,13 +54,25 @@ int Espfc::begin()
   return 1;
 }
 
-int FAST_CODE_ATTR Espfc::update(bool externalTrigger)
+int FAST_CODE_ATTR Espfc::update(bool externalTrigger, uint32_t notifications)
 {
   auto& state = _model.state;
   auto& gyroTimer = state.gyro.timer;
+  auto& health = state.gyro.health;
 
   if (externalTrigger)
   {
+    if (notifications == 0)
+    {
+      timerTimeout();
+      return 0;
+    }
+
+    if (notifications > 1)
+    {
+      Utils::GyroHealth::add(health.missed, notifications - 1);
+    }
+
     gyroTimer.update();
   }
   else
@@ -69,116 +85,189 @@ int FAST_CODE_ATTR Espfc::update(bool externalTrigger)
   if (_gyroTimingStarted)
   {
     state.stats.recordGyroPeriod(gyroTimer.delta, gyroTimer.interval);
+    processTiming(gyroTimer.delta, gyroTimer.interval);
   }
   else
   {
     _gyroTimingStarted = true;
   }
 
-  if constexpr (Hal::MULTI_CORE)
+  const bool gyroValid = _sensor.update() != 0;
+
+  health.observe(
+      gyroValid,
+      micros(),
+      state.loopTimer.interval,
+      _model.isModeActive(MODE_ARMED));
+
+  if (health.fault)
   {
-    _sensor.read();
+    handleGyroFault();
   }
-  else
+
+  const bool loopDue = state.loopTimer.syncTo(gyroTimer);
+
+  if (loopDue)
   {
-    _sensor.update();
+    const bool mixerDue = state.mixer.timer.syncTo(state.loopTimer);
+    const bool controlValid =
+        gyroValid && !health.fault && _sensor.preLoop();
 
-    if (state.loopTimer.syncTo(gyroTimer))
+    if (controlValid)
     {
-      _sensor.preLoop();
-
       _controller.update();
 
-      if (state.mixer.timer.syncTo(state.loopTimer))
+      const uint32_t now = micros();
+
+      health.used(now);
+
+      const uint32_t minimumSpacing = state.loopTimer.interval / 2;
+
+      const bool spacingReady =
+          !_mixerStarted ||
+          uint32_t(now - _lastMixerTime) > minimumSpacing;
+
+      if (mixerDue && spacingReady)
       {
+        _lastMixerTime = now;
+        _mixerStarted = true;
         _mixer.update();
       }
 
-      _blackbox.update();
+      if (spacingReady)
+      {
+        _blackbox.update();
+      }
 
       _sensor.postLoop();
     }
+    else
+    {
+      Utils::GyroHealth::add(health.rejected);
+
+      if (health.fault || !_model.isModeActive(MODE_ARMED))
+      {
+        _mixer.writeSafeOutput();
+      }
+    }
   }
 
-  // Receiver scheduling is independent of the PID divider.
   if (state.input.timer.syncTo(gyroTimer, 1u))
   {
     _input.update();
   }
 
-  // Arming and flight-mode processing use their own timer.
   if (state.actuatorTimer.check())
   {
     _actuator.update();
   }
 
-  if constexpr (!Hal::MULTI_CORE)
+  if (health.fault)
   {
-    _sensor.updateDelayed();
+    handleGyroFault();
   }
+
+  _sensor.updateDelayed(gyroValid && !health.fault);
 
   _serial.update();
   _buzzer.update();
+
   state.led.update();
   state.stats.update();
 
   return 1;
 }
 
-// Multicore control task.
+void FAST_CODE_ATTR Espfc::processTiming(uint32_t actual, uint32_t target)
+{
+  auto& health = _model.state.gyro.health;
+
+  const uint32_t error =
+      actual >= target ? actual - target : target - actual;
+
+  if constexpr (Hal::MULTI_CORE)
+  {
+    if (!_timingQueue.push(TimingSample{error}))
+    {
+      _model.state.stats.recordGyroQueueDrop();
+    }
+
+    TimingResult result{};
+
+    if (_timingResults.pop(result))
+    {
+      health.meanError = result.meanErrorUs;
+      health.resultDrops = result.droppedResults;
+      health.meanAvailable = true;
+    }
+  }
+  else
+  {
+    uint32_t result = 0;
+
+    if (_inlineWindow.push(error, result))
+    {
+      health.meanError = result;
+      health.meanAvailable = true;
+    }
+  }
+}
+
 int FAST_CODE_ATTR Espfc::updateOther()
 {
   if constexpr (Hal::MULTI_CORE)
   {
-    Event e;
+    TimingSample sample{};
 
-    if (!_model.appQueue.pop(e))
+    if (!_timingQueue.pop(sample))
     {
       return 0;
     }
 
-    Utils::Stats::Measure measure(_model.state.stats, COUNTER_CPU_1);
+    uint32_t result = 0;
 
-    switch (e.type)
+    if (_backgroundWindow.push(sample.errorUs, result))
     {
-      case EVENT_GYRO_READ:
+      if (!_timingResults.push(TimingResult{result, _backgroundDrops}))
       {
-        _sensor.preLoop();
-        _controller.update();
-
-        const uint32_t now = micros();
-        const uint32_t minimumSpacing = _model.state.loopTimer.interval / 2;
-
-        const bool spacingReady =
-            !_mixerStarted || uint32_t(now - _lastMixerTime) > minimumSpacing;
-
-        if (e.mixerDue && spacingReady)
-        {
-          _lastMixerTime = now;
-          _mixerStarted = true;
-
-          _mixer.update();
-        }
-
-        if (spacingReady)
-        {
-          _blackbox.update();
-        }
-
-        _sensor.postLoop();
-        break;
+        Utils::GyroHealth::add(_backgroundDrops);
       }
-
-      case EVENT_ACCEL_READ:
-        _sensor.fusion();
-        break;
-
-      default:
-        break;
     }
+
+    return 1;
   }
 
-  return 1;
+  return 0;
+}
+
+void FAST_CODE_ATTR Espfc::handleGyroFault()
+{
+  auto& health = _model.state.gyro.health;
+
+  if (!health.fault) return;
+
+  _model.setArmingDisabled(ARMING_DISABLED_NO_GYRO, true);
+  _model.setRebootRequired();
+
+  if (_model.isModeActive(MODE_ARMED))
+  {
+    _model.disarm(DISARM_REASON_ARMING_DISABLED);
+    _mixer.writeSafeOutput();
+  }
+}
+
+void FAST_CODE_ATTR Espfc::timerTimeout()
+{
+  auto& health = _model.state.gyro.health;
+
+  Utils::GyroHealth::add(health.timeouts);
+
+  health.valid = false;
+  health.fault = true;
+
+  handleGyroFault();
+
+  _mixer.writeSafeOutput();
 }
 
 } // namespace Espfc

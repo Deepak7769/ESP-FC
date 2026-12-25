@@ -42,6 +42,10 @@ public:
   virtual void setRate(int rate) = 0;
 
   virtual bool testConnection() = 0;
+  virtual bool verifyConfiguration()
+{
+  return true;
+}
 
   virtual bool hasAuxI2C() const
   {

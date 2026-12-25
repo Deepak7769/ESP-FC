@@ -444,10 +444,22 @@ void test_actuator_arming_gyro_motor_calbration()
                            model.state.mode.armingDisabledFlags);
 }
 
+static void setHealthyTestGyro(Model& model)
+{
+  model.state.gyro.present = true;
+  model.config.gyro.dev = GYRO_AUTO;
+
+  auto& health = model.state.gyro.health;
+
+  health.configured = true;
+  health.observe(true, 1000, 2000, false);
+  health.used(1000);
+}
+
 void test_actuator_arming_failsafe()
 {
   Model model;
-  model.state.gyro.present = true;
+  setHealthyTestGyro(model);
   model.config.output.protocol = Hal::ESC_PROTOCOL_DSHOT150;
   model.state.failsafe.phase = FC_FAILSAFE_RX_LOSS_DETECTED;
   model.state.gyro.calibrationState = CALIBRATION_UPDATE;
@@ -473,7 +485,7 @@ void test_actuator_arming_throttle()
   model.config.output.protocol = Hal::ESC_PROTOCOL_DSHOT150;
   model.config.input.minCheck = 1050;
   model.state.input.us[AXIS_THRUST] = 1100;
-  model.state.gyro.present = true;
+  setHealthyTestGyro(model);
 
   // model.begin();
 
@@ -604,9 +616,96 @@ void test_mixer_output_limit_servo()
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.8f, mixer.limitOutput(1.0f, servo, 80));
 }
 
+void test_actuator_blocks_uninitialized_gyro()
+{
+  Model model;
+
+  model.state.gyro.present = true;
+  model.config.output.protocol = Hal::ESC_PROTOCOL_PWM;
+
+  Actuator actuator(model);
+
+  actuator.begin();
+  actuator.updateArmingDisabled();
+
+  TEST_ASSERT_TRUE(
+      model.getArmingDisabled(ARMING_DISABLED_NO_GYRO));
+}
+
+void test_actuator_blocks_gyro_fault()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+
+  model.config.output.protocol = Hal::ESC_PROTOCOL_PWM;
+  model.state.gyro.health.fault = true;
+
+  Actuator actuator(model);
+
+  actuator.begin();
+  actuator.updateArmingDisabled();
+
+  TEST_ASSERT_TRUE(
+      model.getArmingDisabled(ARMING_DISABLED_NO_GYRO));
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_ARMED));
+}
+
+void test_actuator_preserves_reboot_required()
+{
+  Model model;
+
+  setHealthyTestGyro(model);
+
+  model.config.output.protocol = Hal::ESC_PROTOCOL_PWM;
+  model.setRebootRequired();
+
+  Actuator actuator(model);
+
+  actuator.begin();
+  actuator.updateArmingDisabled();
+
+  TEST_ASSERT_TRUE(
+      model.getArmingDisabled(ARMING_DISABLED_REBOOT_REQUIRED));
+}
+
+void test_mixer_safe_output_ignores_motor_test()
+{
+  Model model;
+
+  model.config.output.minCommand = 1000;
+
+  for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
+  {
+    model.config.output.channel[i].servo = false;
+
+    model.state.output.disarmed[i] = 1700;
+    model.state.output.us[i] = 1700;
+  }
+
+  Output::Mixer mixer(model);
+
+  mixer.writeSafeOutput();
+
+  for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
+  {
+    TEST_ASSERT_EQUAL_INT16(1000, model.state.output.us[i]);
+
+    TEST_ASSERT_EQUAL_INT16(
+        1000,
+        model.state.output.disarmed[i]);
+  }
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_actuator_blocks_uninitialized_gyro);
+RUN_TEST(test_actuator_blocks_gyro_fault);
+RUN_TEST(test_actuator_preserves_reboot_required);
+RUN_TEST(test_mixer_safe_output_ignores_motor_test);
   RUN_TEST(test_model_gyro_init_1k_256dlpf);
   RUN_TEST(test_model_gyro_init_1k_188dlpf);
   RUN_TEST(test_model_begin_zero_mixer_sync_and_telemetry_interval);

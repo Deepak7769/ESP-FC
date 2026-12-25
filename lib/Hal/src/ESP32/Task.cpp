@@ -35,9 +35,21 @@ bool ISR_CODE_ATTR Task::notifyFromIsr(Handle handle)
   return woken == pdTRUE;
 }
 
-void FAST_CODE_ATTR Task::waitNotify()
+uint32_t FAST_CODE_ATTR Task::waitNotify(uint32_t timeoutMs)
 {
-  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  TickType_t ticks = pdMS_TO_TICKS(timeoutMs);
+
+  if (ticks == 0)
+  {
+    ticks = 1;
+  }
+
+  return ulTaskNotifyTake(pdTRUE, ticks);
+}
+
+void Task::idle()
+{
+  vTaskDelay(1);
 }
 
 void Task::exitCurrent()

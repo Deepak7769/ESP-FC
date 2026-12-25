@@ -1,6 +1,9 @@
 #include "Utils/Sma.ipp"
 #include "Utils/Stats.hpp"
 #include "Utils/Timer.hpp"
+#include "Utils/GyroHealth.hpp"
+#include "Event.hpp"
+#include "Hal/Detail/QueueAtomic.hpp"
 #include "AbortGuard.hpp"
 #include <ArduinoFake.h>
 #include <unity.h>
@@ -712,6 +715,289 @@ void test_scheduler_queue_drops()
   TEST_ASSERT_EQUAL_UINT32(2, stats.gyroQueueDrops());
   TEST_ASSERT_EQUAL_UINT32(1, stats.accelQueueDrops());
 }
+
+void test_gyro_health_initial_state()
+{
+  GyroHealth h{};
+
+  TEST_ASSERT_FALSE(h.valid);
+  TEST_ASSERT_FALSE(h.controlled);
+  TEST_ASSERT_FALSE(h.fault);
+  TEST_ASSERT_FALSE(h.ready());
+
+  TEST_ASSERT_EQUAL_UINT32(0, h.good);
+  TEST_ASSERT_EQUAL_UINT32(0, h.bad);
+}
+
+void test_gyro_health_successful_read()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+
+  h.observe(true, 1000, 2000, false);
+
+  TEST_ASSERT_TRUE(h.valid);
+  TEST_ASSERT_FALSE(h.ready());
+
+  h.used(1050);
+
+  TEST_ASSERT_TRUE(h.ready());
+  TEST_ASSERT_EQUAL_UINT32(1, h.good);
+  TEST_ASSERT_EQUAL_UINT32(1000, h.last);
+}
+
+void test_gyro_health_failed_read()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 2000, false);
+  h.used(1000);
+
+  h.observe(false, 1250, 2000, true);
+
+  TEST_ASSERT_FALSE(h.valid);
+  TEST_ASSERT_FALSE(h.ready());
+  TEST_ASSERT_FALSE(h.fault);
+
+  TEST_ASSERT_EQUAL_UINT32(1, h.bad);
+  TEST_ASSERT_EQUAL_UINT32(1000, h.last);
+}
+
+void test_gyro_health_transient_recovery()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+  h.observe(true, 1000, 2000, false);
+  h.used(1000);
+
+  h.observe(false, 1250, 2000, true);
+  h.observe(true, 1500, 2000, true);
+
+  TEST_ASSERT_TRUE(h.valid);
+  TEST_ASSERT_TRUE(h.ready());
+  TEST_ASSERT_FALSE(h.fault);
+
+  TEST_ASSERT_EQUAL_UINT32(2, h.good);
+  TEST_ASSERT_EQUAL_UINT32(1, h.bad);
+}
+
+void test_gyro_health_fault_threshold()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+
+  h.observe(true, 1000, 2000, false);
+  h.used(1000);
+
+  h.observe(false, 6999, 2000, true);
+
+  TEST_ASSERT_FALSE(h.fault);
+
+  h.observe(false, 7000, 2000, true);
+
+  TEST_ASSERT_TRUE(h.fault);
+  TEST_ASSERT_FALSE(h.ready());
+}
+
+void test_gyro_health_fault_stays_latched()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+
+  h.observe(true, 1000, 2000, false);
+  h.used(1000);
+
+  h.observe(false, 7000, 2000, true);
+
+  TEST_ASSERT_TRUE(h.fault);
+
+  h.observe(true, 7250, 2000, false);
+  h.used(7250);
+
+  TEST_ASSERT_TRUE(h.fault);
+  TEST_ASSERT_FALSE(h.ready());
+}
+
+void test_gyro_health_rollover()
+{
+  GyroHealth h{};
+
+  const uint32_t start = 0xfffffff0u;
+
+  h.configured = true;
+
+  h.observe(true, start, 1000, false);
+  h.used(start);
+
+  h.observe(false, start + 2999u, 1000, true);
+
+  TEST_ASSERT_FALSE(h.fault);
+
+  h.observe(false, start + 3000u, 1000, true);
+
+  TEST_ASSERT_TRUE(h.fault);
+}
+
+void test_gyro_health_stale_control()
+{
+  GyroHealth h{};
+
+  h.configured = true;
+
+  h.observe(true, 1000, 2000, false);
+  h.used(1000);
+
+  for (uint32_t t = 1250; t < 7000; t += 250)
+  {
+    h.observe(true, t, 2000, true);
+
+    TEST_ASSERT_FALSE(h.fault);
+  }
+
+  h.observe(true, 7000, 2000, true);
+
+  TEST_ASSERT_TRUE(h.fault);
+}
+
+void test_gyro_health_saturating_counters()
+{
+  uint32_t value = UINT32_MAX - 2;
+
+  GyroHealth::add(value, 20);
+
+  TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, value);
+
+  GyroHealth::add(value);
+
+  TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, value);
+}
+
+void test_gyro_notification_accounting()
+{
+  GyroHealth h{};
+
+  const uint32_t notifications = 4;
+
+  GyroHealth::add(h.missed, notifications - 1);
+
+  TEST_ASSERT_EQUAL_UINT32(3, h.missed);
+}
+
+void test_gyro_error_window()
+{
+  ErrorWindow window{};
+
+  uint32_t result = 0;
+
+  for (size_t i = 0; i < 255; ++i)
+  {
+    TEST_ASSERT_FALSE(window.push(10, result));
+  }
+
+  TEST_ASSERT_TRUE(window.push(10, result));
+
+  TEST_ASSERT_EQUAL_UINT32(10, result);
+  TEST_ASSERT_EQUAL_UINT32(0, window.count);
+}
+
+void test_gyro_error_window_maximum()
+{
+  ErrorWindow window{};
+
+  uint32_t result = 0;
+
+  for (size_t i = 0; i < 255; ++i)
+  {
+    TEST_ASSERT_FALSE(window.push(UINT32_MAX, result));
+  }
+
+  TEST_ASSERT_TRUE(window.push(UINT32_MAX, result));
+
+  TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, result);
+}
+
+void test_background_queue_copies_measurement()
+{
+  Hal::Detail::QueueAtomic<TimingSample, 4> queue;
+
+  queue.begin();
+
+  TimingSample sample{12};
+
+  TEST_ASSERT_TRUE(queue.push(sample));
+
+  sample.errorUs = 99;
+
+  TimingSample received{};
+
+  TEST_ASSERT_TRUE(queue.pop(received));
+  TEST_ASSERT_EQUAL_UINT32(12, received.errorUs);
+}
+
+void test_background_queue_capacity()
+{
+  Hal::Detail::QueueAtomic<TimingSample, 4> queue;
+
+  queue.begin();
+
+  TEST_ASSERT_TRUE(queue.push(TimingSample{1}));
+  TEST_ASSERT_TRUE(queue.push(TimingSample{2}));
+  TEST_ASSERT_TRUE(queue.push(TimingSample{3}));
+
+  TEST_ASSERT_FALSE(queue.push(TimingSample{4}));
+
+  TimingSample sample{};
+
+  TEST_ASSERT_TRUE(queue.pop(sample));
+  TEST_ASSERT_EQUAL_UINT32(1, sample.errorUs);
+
+  TEST_ASSERT_TRUE(queue.push(TimingSample{4}));
+}
+
+void test_sma_reinitialization_clears_history()
+{
+  Sma<float, 4> sma;
+
+  sma.begin(4);
+
+  sma.update(100.0f);
+  sma.update(100.0f);
+  sma.update(100.0f);
+  sma.update(100.0f);
+
+  sma.begin(4);
+
+  TEST_ASSERT_EQUAL_FLOAT(1.0f, sma.update(4.0f));
+}
+
+void test_sma_zero_window_is_safe()
+{
+  Sma<float, 4> sma;
+
+  sma.begin(0);
+
+  TEST_ASSERT_EQUAL_FLOAT(5.0f, sma.update(5.0f));
+}
+
+void test_sma_sixteen_sample_window()
+{
+  Sma<float, 16> sma;
+
+  sma.begin(16);
+
+  for (size_t i = 0; i < 15; ++i)
+  {
+    sma.update(16.0f);
+  }
+
+  TEST_ASSERT_EQUAL_FLOAT(16.0f, sma.update(16.0f));
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
@@ -756,5 +1042,22 @@ int main(int argc, char** argv)
   RUN_TEST(test_stats_zero_duration_window);
   RUN_TEST(test_scheduler_gyro_measurements);
   RUN_TEST(test_scheduler_queue_drops);
+  RUN_TEST(test_gyro_health_initial_state);
+RUN_TEST(test_gyro_health_successful_read);
+RUN_TEST(test_gyro_health_failed_read);
+RUN_TEST(test_gyro_health_transient_recovery);
+RUN_TEST(test_gyro_health_fault_threshold);
+RUN_TEST(test_gyro_health_fault_stays_latched);
+RUN_TEST(test_gyro_health_rollover);
+RUN_TEST(test_gyro_health_stale_control);
+RUN_TEST(test_gyro_health_saturating_counters);
+RUN_TEST(test_gyro_notification_accounting);
+RUN_TEST(test_gyro_error_window);
+RUN_TEST(test_gyro_error_window_maximum);
+RUN_TEST(test_background_queue_copies_measurement);
+RUN_TEST(test_background_queue_capacity);
+RUN_TEST(test_sma_reinitialization_clears_history);
+RUN_TEST(test_sma_zero_window_is_safe);
+RUN_TEST(test_sma_sixteen_sample_window);
   return UNITY_END();
 }

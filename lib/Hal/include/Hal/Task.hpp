@@ -28,7 +28,9 @@ public:
   static bool notifyFromIsr(Handle handle);
 
   // Block the calling task until notifyFromIsr() is called.
-  static void waitNotify();
+  static uint32_t waitNotify(uint32_t timeoutMs = 20);
+
+  static void idle();
 
   // Terminate the calling task, does not return on RTOS targets.
   static void exitCurrent();
