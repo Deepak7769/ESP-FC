@@ -234,7 +234,7 @@ bool FAST_CODE_ATTR Input::failsafe(InputStatus status)
     return true;
   }
 
-  // stage 1 timeout (100ms)
+  // Stage 1 starts after 200 ms without a valid receiver signal.
   if (_model.state.input.lossTime >= 2 * TENTH_TO_US)
   {
     failsafeStage1();

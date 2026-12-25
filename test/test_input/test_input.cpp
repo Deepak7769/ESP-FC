@@ -1128,6 +1128,122 @@ void test_input_crsf_link_stats_do_not_refresh_commands()
   TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
 }
 
+void test_input_crsf_silence_across_timer_rollover()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  MockSerialStream serial;
+  TelemetryManager telemetry(model);
+  Input input(model, telemetry);
+
+  model.config.failsafe.delay = 4;
+  setupSerialInput(model, serial, input, SERIALRX_CRSF);
+  model.updateModes(1 << MODE_ARMED);
+
+  // Start 160 ms before the 32-bit microsecond timer wraps.
+  uint32_t now = 0u - 160000u;
+  model.state.input.frameTime = now;
+
+  CrsfData channels{};
+  channels.chan0 = 992;
+  channels.chan1 = 992;
+  channels.chan2 = 172;
+  channels.chan3 = 992;
+
+  CrsfMessage frame{};
+  Crsf::encodeRcData(frame, channels);
+
+  const auto* bytes = reinterpret_cast<const uint8_t*>(&frame);
+  const size_t length = frame.size + 2;
+
+  auto advanceTime = [&](uint32_t elapsed) {
+    now += elapsed;
+    When(Method(ArduinoFake(), micros)).AlwaysReturn(now);
+  };
+
+  // Establish six valid commands at 100 Hz.
+  for (int i = 0; i < 6; i++)
+  {
+    advanceTime(10000);
+    serial.rx.insert(serial.rx.end(), bytes, bytes + length);
+    input.update();
+  }
+
+  const uint32_t lastCommand = now;
+
+  TEST_ASSERT_EQUAL_UINT32(lastCommand, model.state.input.signalTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_IDLE, model.state.failsafe.phase);
+  TEST_ASSERT_FALSE(model.state.input.rxLoss);
+  TEST_ASSERT_FALSE(model.state.input.rxFailSafe);
+  TEST_ASSERT_TRUE(model.isModeActive(MODE_ARMED));
+
+  // Stop all UART traffic and cross the timer rollover.
+  advanceTime(100000);
+  input.update();
+
+  TEST_ASSERT_EQUAL_UINT32(0, now);
+  TEST_ASSERT_EQUAL_UINT32(lastCommand, model.state.input.signalTime);
+  TEST_ASSERT_EQUAL_UINT32(100000, model.state.input.lossTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_IDLE, model.state.failsafe.phase);
+  TEST_ASSERT_TRUE(model.isModeActive(MODE_ARMED));
+
+  // One microsecond before stage 1.
+  advanceTime(99999);
+  input.update();
+
+  TEST_ASSERT_EQUAL_UINT32(199999, model.state.input.lossTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_IDLE, model.state.failsafe.phase);
+  TEST_ASSERT_FALSE(model.state.input.rxLoss);
+  TEST_ASSERT_TRUE(model.isModeActive(MODE_ARMED));
+
+  // Stage 1 starts at exactly 200 ms.
+  advanceTime(1);
+  input.update();
+
+  TEST_ASSERT_EQUAL_UINT32(200000, model.state.input.lossTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_RX_LOSS_DETECTED, model.state.failsafe.phase);
+  TEST_ASSERT_TRUE(model.state.input.rxLoss);
+  TEST_ASSERT_FALSE(model.state.input.rxFailSafe);
+  TEST_ASSERT_TRUE(model.isModeActive(MODE_ARMED));
+
+  // Stage 2 currently uses a strict greater-than comparison.
+  advanceTime(200000);
+  input.update();
+
+  TEST_ASSERT_EQUAL_UINT32(400000, model.state.input.lossTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_RX_LOSS_DETECTED, model.state.failsafe.phase);
+  TEST_ASSERT_TRUE(model.isModeActive(MODE_ARMED));
+
+  // The first microsecond beyond the configured timeout.
+  advanceTime(1);
+  input.update();
+
+  TEST_ASSERT_EQUAL_UINT32(400001, model.state.input.lossTime);
+  TEST_ASSERT_EQUAL_UINT32(lastCommand, model.state.input.signalTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_LANDED, model.state.failsafe.phase);
+  TEST_ASSERT_TRUE(model.state.input.rxLoss);
+  TEST_ASSERT_TRUE(model.state.input.rxFailSafe);
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+  TEST_ASSERT_EQUAL(DISARM_REASON_FAILSAFE, model.state.mode.disarmReason);
+
+  // Restore valid commands after the failsafe disarm.
+  for (int i = 0; i < 6; i++)
+  {
+    advanceTime(10000);
+    serial.rx.insert(serial.rx.end(), bytes, bytes + length);
+    input.update();
+  }
+
+  TEST_ASSERT_EQUAL_UINT32(now, model.state.input.signalTime);
+  TEST_ASSERT_EQUAL_UINT32(0, model.state.input.lossTime);
+  TEST_ASSERT_EQUAL(FC_FAILSAFE_IDLE, model.state.failsafe.phase);
+  TEST_ASSERT_FALSE(model.state.input.rxLoss);
+  TEST_ASSERT_FALSE(model.state.input.rxFailSafe);
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+}
+
 void test_input_sbus_signal_loss_triggers_failsafe()
 {
   When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
@@ -1331,6 +1447,7 @@ int main(int argc, char** argv)
   RUN_TEST(test_input_crsf_reinitialization_clears_parser_state);
   RUN_TEST(test_input_ibus_rc_valid);
   RUN_TEST(test_input_crsf_link_stats_do_not_refresh_commands);
+  RUN_TEST(test_input_crsf_silence_across_timer_rollover);
   RUN_TEST(test_input_sbus_signal_loss_triggers_failsafe);
   RUN_TEST(test_input_sbus_signal_loss_keeps_last_channels);
   RUN_TEST(test_input_sbus_signal_loss_keeps_frame_rate_and_recovers);
