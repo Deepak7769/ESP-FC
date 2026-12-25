@@ -1415,6 +1415,363 @@ void test_input_sbus_signal_loss_keeps_frame_rate_and_recovers()
   TEST_ASSERT_UINT32_WITHIN(200, 10000, model.state.input.frameDelta);
 }
 
+static void queueCrsfFrame(MockSerialStream& serial, const CrsfMessage& frame)
+{
+  const auto* bytes = reinterpret_cast<const uint8_t*>(&frame);
+  serial.rx.insert(serial.rx.end(), bytes, bytes + frame.size + 2);
+}
+
+static uint16_t readCrsfU16(const uint8_t* data)
+{
+  return static_cast<uint16_t>((uint16_t(data[0]) << 8) | data[1]);
+}
+
+void test_crsf_telemetry_timer_rollover()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+
+  uint32_t now = 0u - 10000u;
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(now);
+
+  Model model;
+  MockSerialStream serial;
+  TelemetryManager telemetry(model);
+  InputCRSF input;
+
+  model.state.attitude.euler.x = 0.0f;
+  model.state.attitude.euler.y = 0.0f;
+  model.state.attitude.euler.z = 0.0f;
+
+  input.begin(&serial, &telemetry);
+
+  now += 19999u;
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(now);
+
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+  TEST_ASSERT_EQUAL_UINT32(0, serial.data.size());
+
+  now += 1u;
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(now);
+
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+  TEST_ASSERT_EQUAL_UINT32(10, serial.data.size());
+  TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_ATTITUDE, serial.data[2]);
+
+  input.update();
+
+  TEST_ASSERT_EQUAL_UINT32(10, serial.data.size());
+}
+
+void test_crsf_partial_frame_timeout()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  MockSerialStream serial;
+  InputCRSF input;
+  input.begin(&serial, nullptr);
+
+  CrsfData channels{};
+  channels.chan0 = 992;
+  channels.chan2 = 172;
+
+  CrsfMessage frame{};
+  Crsf::encodeRcData(frame, channels);
+
+  const auto* bytes = reinterpret_cast<const uint8_t*>(&frame);
+
+  serial.rx.insert(serial.rx.end(), bytes, bytes + 8);
+
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(10001);
+
+  queueCrsfFrame(serial, frame);
+
+  TEST_ASSERT_EQUAL(INPUT_RECEIVED, input.update());
+  TEST_ASSERT_EQUAL_UINT16(1500, input.get(0));
+  TEST_ASSERT_EQUAL_UINT16(988, input.get(2));
+}
+
+void test_crsf_repeated_sync_recovery()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  MockSerialStream serial;
+  InputCRSF input;
+  input.begin(&serial, nullptr);
+
+  CrsfData channels{};
+  channels.chan0 = 992;
+
+  CrsfMessage frame{};
+  Crsf::encodeRcData(frame, channels);
+
+  serial.rx.push_back(CRSF_SYNC_BYTE);
+  queueCrsfFrame(serial, frame);
+
+  TEST_ASSERT_EQUAL(INPUT_RECEIVED, input.update());
+  TEST_ASSERT_EQUAL_UINT16(1500, input.get(0));
+}
+
+void test_crsf_channel_bounds()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  MockSerialStream serial;
+  InputCRSF input;
+  input.begin(&serial, nullptr);
+
+  CrsfData channels{};
+  channels.chan0 = 992;
+  channels.chan15 = 172;
+
+  CrsfMessage frame{};
+  Crsf::encodeRcData(frame, channels);
+
+  queueCrsfFrame(serial, frame);
+
+  TEST_ASSERT_EQUAL(INPUT_RECEIVED, input.update());
+
+  TEST_ASSERT_EQUAL_UINT16(1500, input.get(0));
+  TEST_ASSERT_EQUAL_UINT16(988, input.get(15));
+  TEST_ASSERT_EQUAL_UINT16(0, input.get(16));
+  TEST_ASSERT_EQUAL_UINT16(0, input.get(255));
+
+  uint16_t output[18] = {};
+  output[16] = 1234;
+  output[17] = 5678;
+
+  input.get(output, 18);
+
+  TEST_ASSERT_EQUAL_UINT16(1500, output[0]);
+  TEST_ASSERT_EQUAL_UINT16(988, output[15]);
+  TEST_ASSERT_EQUAL_UINT16(1234, output[16]);
+  TEST_ASSERT_EQUAL_UINT16(5678, output[17]);
+
+  input.get(nullptr, 16);
+}
+
+void test_crsf_link_statistics_validity()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(1000);
+
+  MockSerialStream serial;
+  InputCRSF input;
+  input.begin(&serial, nullptr);
+
+  CrsfLinkStats stats{};
+
+  TEST_ASSERT_FALSE(input.getLinkStats(stats, 1000));
+
+  CrsfMessage frame{};
+  frame.prepare(CRSF_FRAMETYPE_LINK_STATISTICS);
+
+  frame.writeU8(75);
+  frame.writeU8(80);
+  frame.writeU8(98);
+  frame.writeU8(static_cast<uint8_t>(-5));
+  frame.writeU8(0);
+  frame.writeU8(1);
+  frame.writeU8(3);
+  frame.writeU8(85);
+  frame.writeU8(95);
+  frame.writeU8(7);
+
+  frame.finalize();
+
+  queueCrsfFrame(serial, frame);
+
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+  TEST_ASSERT_TRUE(input.getLinkStats(stats, 1000));
+
+  TEST_ASSERT_EQUAL_UINT8(75, stats.uplink_RSSI_1);
+  TEST_ASSERT_EQUAL_UINT8(80, stats.uplink_RSSI_2);
+  TEST_ASSERT_EQUAL_UINT8(98, stats.uplink_Link_quality);
+  TEST_ASSERT_EQUAL_INT8(-5, stats.uplink_SNR);
+  TEST_ASSERT_EQUAL_UINT8(95, stats.downlink_Link_quality);
+  TEST_ASSERT_EQUAL_INT8(7, stats.downlink_SNR);
+
+  TEST_ASSERT_TRUE(input.getLinkStats(stats, 1000999));
+  TEST_ASSERT_FALSE(input.getLinkStats(stats, 1001000));
+
+  TEST_ASSERT_EQUAL_UINT8(0, stats.uplink_Link_quality);
+}
+
+void test_crsf_short_link_statistics_ignored()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  MockSerialStream serial;
+  InputCRSF input;
+  input.begin(&serial, nullptr);
+
+  CrsfMessage frame{};
+  frame.prepare(CRSF_FRAMETYPE_LINK_STATISTICS);
+
+  frame.writeU8(70);
+  frame.writeU8(80);
+  frame.writeU8(100);
+  frame.finalize();
+
+  queueCrsfFrame(serial, frame);
+
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+
+  CrsfLinkStats stats{};
+  TEST_ASSERT_FALSE(input.getLinkStats(stats, 0));
+}
+
+void test_crsf_telemetry_uart_capacity()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  MockSerialStream serial;
+  Telemetry::TelemetryCRSF telemetry(model);
+
+  model.state.attitude.euler.x = 0.0f;
+  model.state.attitude.euler.y = 0.0f;
+  model.state.attitude.euler.z = 0.0f;
+
+  serial.space = 9;
+
+  TEST_ASSERT_EQUAL_INT(0, telemetry.process(serial));
+  TEST_ASSERT_EQUAL_UINT32(0, serial.data.size());
+
+  serial.space = 10;
+
+  TEST_ASSERT_EQUAL_INT(1, telemetry.process(serial));
+  TEST_ASSERT_EQUAL_UINT32(10, serial.data.size());
+  TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_ATTITUDE, serial.data[2]);
+}
+
+void test_crsf_attitude_wire_order()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  Telemetry::TelemetryCRSF telemetry(model);
+
+  model.state.attitude.euler.x = 0.1f;
+  model.state.attitude.euler.y = -0.2f;
+  model.state.attitude.euler.z = 0.3f;
+
+  CrsfMessage frame{};
+  telemetry.attitude(frame);
+
+  TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_ATTITUDE, frame.type);
+  TEST_ASSERT_EQUAL_UINT8(8, frame.size);
+
+  TEST_ASSERT_EQUAL_UINT16(static_cast<uint16_t>(-2000), readCrsfU16(frame.payload));
+  TEST_ASSERT_EQUAL_UINT16(1000, readCrsfU16(frame.payload + 2));
+  TEST_ASSERT_EQUAL_UINT16(3000, readCrsfU16(frame.payload + 4));
+
+  TEST_ASSERT_EQUAL_UINT8(frame.crc(), frame.payload[6]);
+}
+
+void test_crsf_gps_wire_units()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  Telemetry::TelemetryCRSF telemetry(model);
+
+  model.state.gps.location.raw.lat = 285000000;
+  model.state.gps.location.raw.lon = 772000000;
+  model.state.gps.location.raw.height = 123000;
+  model.state.gps.velocity.raw.groundSpeed = 10000;
+  model.state.gps.velocity.raw.heading = 9000000;
+  model.state.gps.numSats = 12;
+
+  CrsfMessage frame{};
+  telemetry.gps(frame);
+
+  TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_GPS, frame.type);
+  TEST_ASSERT_EQUAL_UINT8(17, frame.size);
+
+  TEST_ASSERT_EQUAL_UINT16(360, readCrsfU16(frame.payload + 8));
+  TEST_ASSERT_EQUAL_UINT16(9000, readCrsfU16(frame.payload + 10));
+  TEST_ASSERT_EQUAL_UINT16(1123, readCrsfU16(frame.payload + 12));
+  TEST_ASSERT_EQUAL_UINT8(12, frame.payload[14]);
+
+  model.state.gps.velocity.raw.heading = -9000000;
+  model.state.gps.location.raw.height = -1500;
+
+  telemetry.gps(frame);
+
+  TEST_ASSERT_EQUAL_UINT16(27000, readCrsfU16(frame.payload + 10));
+  TEST_ASSERT_EQUAL_UINT16(998, readCrsfU16(frame.payload + 12));
+}
+
+void test_crsf_barometer_wire_format()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  Telemetry::TelemetryCRSF telemetry(model);
+
+  model.state.baro.altitude = 650.0f;
+  model.state.baro.altitudeGround = 12.3f;
+  model.state.baro.vario = 1.0f;
+
+  CrsfMessage frame{};
+  telemetry.vario(frame);
+
+  TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_BARO_ALTITUDE, frame.type);
+  TEST_ASSERT_EQUAL_UINT8(5, frame.size);
+
+  TEST_ASSERT_EQUAL_UINT16(10123, readCrsfU16(frame.payload));
+  TEST_ASSERT_EQUAL_UINT8(27, frame.payload[2]);
+  TEST_ASSERT_EQUAL_UINT8(frame.crc(), frame.payload[3]);
+
+  model.state.baro.vario = -1.0f;
+
+  telemetry.vario(frame);
+
+  TEST_ASSERT_EQUAL_INT8(-27, static_cast<int8_t>(frame.payload[2]));
+
+  model.state.baro.altitudeGround = 0.0f;
+  model.state.baro.vario = 0.0f;
+
+  telemetry.vario(frame);
+
+  TEST_ASSERT_EQUAL_UINT16(10000, readCrsfU16(frame.payload));
+  TEST_ASSERT_EQUAL_UINT8(0, frame.payload[2]);
+}
+
+void test_crsf_battery_percentage_limits()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  Telemetry::TelemetryCRSF telemetry(model);
+
+  model.state.battery.voltage = 12.6f;
+  model.state.battery.current = 5.0f;
+  model.state.battery.percentage = 125.0f;
+
+  CrsfMessage frame{};
+  telemetry.battery(frame);
+
+  TEST_ASSERT_EQUAL_UINT8(CRSF_FRAMETYPE_BATTERY_SENSOR, frame.type);
+  TEST_ASSERT_EQUAL_UINT8(10, frame.size);
+
+  TEST_ASSERT_EQUAL_UINT16(126, readCrsfU16(frame.payload));
+  TEST_ASSERT_EQUAL_UINT16(50, readCrsfU16(frame.payload + 2));
+  TEST_ASSERT_EQUAL_UINT8(100, frame.payload[7]);
+
+  model.state.battery.percentage = -10.0f;
+
+  telemetry.battery(frame);
+
+  TEST_ASSERT_EQUAL_UINT8(0, frame.payload[7]);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
@@ -1448,6 +1805,17 @@ int main(int argc, char** argv)
   RUN_TEST(test_input_ibus_rc_valid);
   RUN_TEST(test_input_crsf_link_stats_do_not_refresh_commands);
   RUN_TEST(test_input_crsf_silence_across_timer_rollover);
+  RUN_TEST(test_crsf_telemetry_timer_rollover);
+  RUN_TEST(test_crsf_partial_frame_timeout);
+  RUN_TEST(test_crsf_repeated_sync_recovery);
+  RUN_TEST(test_crsf_channel_bounds);
+  RUN_TEST(test_crsf_link_statistics_validity);
+  RUN_TEST(test_crsf_short_link_statistics_ignored);
+  RUN_TEST(test_crsf_telemetry_uart_capacity);
+  RUN_TEST(test_crsf_attitude_wire_order);
+  RUN_TEST(test_crsf_gps_wire_units);
+  RUN_TEST(test_crsf_barometer_wire_format);
+  RUN_TEST(test_crsf_battery_percentage_limits);
   RUN_TEST(test_input_sbus_signal_loss_triggers_failsafe);
   RUN_TEST(test_input_sbus_signal_loss_keeps_last_channels);
   RUN_TEST(test_input_sbus_signal_loss_keeps_frame_rate_and_recovers);

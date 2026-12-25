@@ -1,6 +1,8 @@
 #include "Telemetry/TelemetryCRSF.hpp"
+#include "Hal/Time.hpp"
 #include "Utils/Math.hpp"
 #include <algorithm>
+#include <cmath>
 
 // https://github.com/crsf-wg/crsf/wiki/CRSF_FRAMETYPE_MSP_REQ - not correct
 // https://github.com/betaflight/betaflight/blob/2525be9a3369fa666d8ce1485ec5ad344326b085/src/main/telemetry/crsf.c#L664
@@ -17,43 +19,99 @@ int TelemetryCRSF::begin()
 
 int TelemetryCRSF::process(Stream::ReadWritable& s) const
 {
-  Rc::CrsfMessage f;
+  Rc::CrsfMessage frame{};
+  TelemetryState next = CRSF_TELEMETRY_STATE_ATTI;
+
+  const auto& gpsState = _model.state.gps;
+  const auto& baroState = _model.state.baro;
+
+  const uint32_t now = micros();
+
+  const bool gpsReady =
+      _model.gpsActive() && gpsState.fix &&
+      uint32_t(now - gpsState.lastMsgTs) < 2000000u;
+
+  const bool baroReady =
+      _model.baroActive() && baroState.altitudeBiasSamples < 0 &&
+      std::isfinite(baroState.altitudeGround) &&
+      std::isfinite(baroState.vario);
+
   switch (_current)
   {
     case CRSF_TELEMETRY_STATE_ATTI:
-      attitude(f);
-      send(f, s);
-      _current = CRSF_TELEMETRY_STATE_BAT;
+      next = CRSF_TELEMETRY_STATE_BAT;
+
+      if (!std::isfinite(_model.state.attitude.euler.x) ||
+          !std::isfinite(_model.state.attitude.euler.y) ||
+          !std::isfinite(_model.state.attitude.euler.z))
+      {
+        _current = next;
+        return 0;
+      }
+
+      attitude(frame);
       break;
+
     case CRSF_TELEMETRY_STATE_BAT:
-      battery(f);
-      send(f, s);
-      _current = CRSF_TELEMETRY_STATE_FM;
+      next = CRSF_TELEMETRY_STATE_FM;
+
+      if (!std::isfinite(_model.state.battery.voltage) ||
+          !std::isfinite(_model.state.battery.current) ||
+          !std::isfinite(_model.state.battery.percentage))
+      {
+        _current = next;
+        return 0;
+      }
+
+      battery(frame);
       break;
+
     case CRSF_TELEMETRY_STATE_FM:
-      flightMode(f);
-      send(f, s);
-      // If no GPS don't waste time sending empty messages
-      _current = _model.gpsActive() ? CRSF_TELEMETRY_STATE_GPS
-                                    : (_model.baroActive() ? CRSF_TELEMETRY_STATE_BARO : CRSF_TELEMETRY_STATE_HB);
+      flightMode(frame);
+
+      next = gpsReady ? CRSF_TELEMETRY_STATE_GPS
+                      : (baroReady ? CRSF_TELEMETRY_STATE_BARO : CRSF_TELEMETRY_STATE_HB);
       break;
+
     case CRSF_TELEMETRY_STATE_GPS:
-      gps(f);
-      send(f, s);
-      // If no barometer don't send the message
-      _current = _model.baroActive() ? CRSF_TELEMETRY_STATE_BARO : CRSF_TELEMETRY_STATE_HB;
+      next = baroReady ? CRSF_TELEMETRY_STATE_BARO : CRSF_TELEMETRY_STATE_HB;
+
+      if (!gpsReady)
+      {
+        _current = next;
+        return 0;
+      }
+
+      gps(frame);
       break;
+
     case CRSF_TELEMETRY_STATE_BARO:
-      vario(f);
-      send(f, s);
-      _current = CRSF_TELEMETRY_STATE_HB;
+      next = CRSF_TELEMETRY_STATE_HB;
+
+      if (!baroReady)
+      {
+        _current = next;
+        return 0;
+      }
+
+      vario(frame);
       break;
-    default: // In case of an invalid state, send heartbeat and continue loop
-      heartbeat(f);
-      send(f, s);
-      _current = CRSF_TELEMETRY_STATE_ATTI;
+
+    default:
+      heartbeat(frame);
+      next = CRSF_TELEMETRY_STATE_ATTI;
       break;
   }
+
+  const int frameLength = static_cast<int>(frame.size) + 2;
+
+  if (s.availableForWrite() < frameLength)
+  {
+    return 0;
+  }
+
+  send(frame, s);
+  _current = next;
 
   return 1;
 }
@@ -94,13 +152,13 @@ void TelemetryCRSF::attitude(Rc::CrsfMessage& msg) const
 {
   msg.prepare(Rc::CRSF_FRAMETYPE_ATTITUDE);
 
-  int16_t r = toAngle(_model.state.attitude.euler.x);
-  int16_t p = toAngle(_model.state.attitude.euler.y);
-  int16_t y = toAngle(_model.state.attitude.euler.z);
+  const int16_t roll = toAngle(_model.state.attitude.euler.x);
+  const int16_t pitch = toAngle(_model.state.attitude.euler.y);
+  const int16_t yaw = toAngle(_model.state.attitude.euler.z);
 
-  msg.writeU16(Utils::toBigEndian16(r));
-  msg.writeU16(Utils::toBigEndian16(p));
-  msg.writeU16(Utils::toBigEndian16(y));
+  msg.writeU16(Utils::toBigEndian16(static_cast<uint16_t>(pitch)));
+  msg.writeU16(Utils::toBigEndian16(static_cast<uint16_t>(roll)));
+  msg.writeU16(Utils::toBigEndian16(static_cast<uint16_t>(yaw)));
 
   msg.finalize();
 }
@@ -109,17 +167,26 @@ void TelemetryCRSF::battery(Rc::CrsfMessage& msg) const
 {
   msg.prepare(Rc::CRSF_FRAMETYPE_BATTERY_SENSOR);
 
-  uint16_t voltage = std::clamp(lrintf(_model.state.battery.voltage * 10.0f), 0l, 32000l);
-  uint16_t current = std::clamp(lrintf(_model.state.battery.current * 10.0f), 0l, 32000l);
-  uint32_t mahDrawn = 0;
-  uint8_t remainPerc = lrintf(_model.state.battery.percentage);
+  const auto& battery = _model.state.battery;
+
+  const uint16_t voltage =
+      static_cast<uint16_t>(lrintf(std::clamp(battery.voltage, 0.0f, 3200.0f) * 10.0f));
+
+  const uint16_t current =
+      static_cast<uint16_t>(lrintf(std::clamp(battery.current, 0.0f, 3200.0f) * 10.0f));
+
+  const uint8_t remaining =
+      static_cast<uint8_t>(lrintf(std::clamp(battery.percentage, 0.0f, 100.0f)));
+
+  constexpr uint32_t consumedMah = 0;
 
   msg.writeU16(Utils::toBigEndian16(voltage));
   msg.writeU16(Utils::toBigEndian16(current));
-  msg.writeU8(mahDrawn >> 16);
-  msg.writeU8(mahDrawn >> 8);
-  msg.writeU8(mahDrawn);
-  msg.writeU8(remainPerc);
+
+  msg.writeU8(consumedMah >> 16);
+  msg.writeU8(consumedMah >> 8);
+  msg.writeU8(consumedMah);
+  msg.writeU8(remaining);
 
   msg.finalize();
 }
@@ -142,26 +209,60 @@ void TelemetryCRSF::gps(Rc::CrsfMessage& msg) const
 {
   msg.prepare(Rc::CRSF_FRAMETYPE_GPS);
 
-  msg.writeU32(Utils::toBigEndian32(_model.state.gps.location.raw.lat));                             // deg * 1e7
-  msg.writeU32(Utils::toBigEndian32(_model.state.gps.location.raw.lon));                             // deg * 1e7
-  msg.writeU16(Utils::toBigEndian16((_model.state.gps.velocity.raw.groundSpeed * 36 + 500) / 1000)); // in km/h * 10
-  msg.writeU16(Utils::toBigEndian16((_model.state.gps.velocity.raw.heading + 500) / 1000));          // deg * 10
-  uint16_t altitude =
-      std::clamp((_model.state.gps.location.raw.height + 500) / 1000, (int32_t)-900, (int32_t)5000) + 1000; // m
+  const auto& gps = _model.state.gps;
+
+  msg.writeU32(Utils::toBigEndian32(static_cast<uint32_t>(gps.location.raw.lat)));
+  msg.writeU32(Utils::toBigEndian32(static_cast<uint32_t>(gps.location.raw.lon)));
+
+  const int32_t speedMmS = std::clamp<int32_t>(gps.velocity.raw.groundSpeed, 0, 1820416);
+  const uint16_t speed = static_cast<uint16_t>((speedMmS * 36 + 500) / 1000);
+
+  int32_t heading = gps.velocity.raw.heading % 36000000;
+
+  if (heading < 0)
+  {
+    heading += 36000000;
+  }
+
+  const uint16_t course = static_cast<uint16_t>(((heading + 500) / 1000) % 36000);
+
+  const int32_t heightMm = std::clamp<int32_t>(gps.location.raw.height, -1000000, 64535000);
+  const int32_t altitudeM = heightMm >= 0 ? (heightMm + 500) / 1000 : (heightMm - 500) / 1000;
+  const uint16_t altitude = static_cast<uint16_t>(altitudeM + 1000);
+
+  msg.writeU16(Utils::toBigEndian16(speed));
+  msg.writeU16(Utils::toBigEndian16(course));
   msg.writeU16(Utils::toBigEndian16(altitude));
-  msg.writeU8(_model.state.gps.numSats);
+  msg.writeU8(gps.numSats);
 
   msg.finalize();
 }
 
 void TelemetryCRSF::vario(Rc::CrsfMessage& msg) const
 {
-  // https://github.com/crsf-wg/crsf/wiki/CRSF_FRAMETYPE_BARO_ALTITUDE
   msg.prepare(Rc::CRSF_FRAMETYPE_BARO_ALTITUDE);
 
-  // Send barometer data
-  msg.writeU16(Utils::toBigEndian16((_model.state.baro.altitude * 10.0f) + 10000)); // (dm + 10000) or (m + 0 | 0x8000)
-  msg.writeU16(Utils::toBigEndian16(_model.state.baro.vario * 100.0f));             // cm
+  const float altitude = std::clamp(_model.state.baro.altitudeGround, -1000.0f, 32766.0f);
+  const int32_t altitudeDm = lrintf(altitude * 10.0f);
+
+  uint16_t packedAltitude;
+
+  if (altitudeDm < 22768)
+  {
+    packedAltitude = static_cast<uint16_t>(altitudeDm + 10000);
+  }
+  else
+  {
+    packedAltitude = static_cast<uint16_t>(0x8000u | ((altitudeDm + 5) / 10));
+  }
+
+  const float speed = _model.state.baro.vario;
+  const float magnitude = std::min(std::fabs(speed), 26.0f);
+  const int32_t encoded = std::clamp<int32_t>(lrintf(std::log1p(magnitude) / 0.026f), 0, 127);
+  const int8_t packedSpeed = static_cast<int8_t>(speed < 0.0f ? -encoded : encoded);
+
+  msg.writeU16(Utils::toBigEndian16(packedAltitude));
+  msg.writeU8(static_cast<uint8_t>(packedSpeed));
 
   msg.finalize();
 }

@@ -31,6 +31,8 @@ public:
   virtual size_t getChannelCount() const override;
   virtual bool needAverage() const override;
 
+  bool getLinkStats(Rc::CrsfLinkStats& stats, uint32_t now) const;
+
   void print(char c) const;
   void parse(Rc::CrsfMessage& frame, int d);
 
@@ -42,7 +44,9 @@ private:
   void applyMspReq(const Rc::CrsfMessage& msg);
 
   static constexpr size_t CHANNELS = 16;
-  static constexpr size_t TELEMETRY_INTERVAL = 20000;
+  static constexpr uint32_t TELEMETRY_INTERVAL = 20000u;
+  static constexpr uint32_t FRAME_GAP_TIMEOUT_US = 10000u;
+  static constexpr uint32_t LINK_STATS_TIMEOUT_US = 1000000u;
 
   Stream::ReadWritable* _serial;
   TelemetryManager* _telemetry;
@@ -51,7 +55,14 @@ private:
   bool _new_data;
   Rc::CrsfMessage _frame;
   uint16_t _channels[CHANNELS];
-  uint32_t _telemetry_next;
+
+  uint32_t _lastTelemetryTime = 0;
+  uint32_t _lastRxTime = 0;
+
+  Rc::CrsfLinkStats _linkStats{};
+  uint32_t _lastLinkStatsTime = 0;
+  bool _linkStatsValid = false;
+
   Connect::MspMessage _msg;
 };
 
