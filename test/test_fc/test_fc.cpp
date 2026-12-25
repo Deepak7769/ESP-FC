@@ -1369,8 +1369,9 @@ void test_controller_invalid_gyro_measurement()
 
   controller.begin();
 
-  model.state.gyro.adc[AXIS_ROLL] =
-      std::numeric_limits<float>::quiet_NaN();
+  model.state.gyro.adc.set(
+      AXIS_ROLL,
+      std::numeric_limits<float>::quiet_NaN());
 
   TEST_ASSERT_EQUAL_INT(0, controller.update());
 

@@ -86,6 +86,7 @@ int GyroSensor::reload(ModelChangeEvent event)
   switch (event)
   {
     case MODEL_CHANGE_FILTER:
+    {
       _model.state.gyro.scale = Utils::toRad(2000.f) / 32768.f;
 
       _sma.begin(_model.config.loopSync);
@@ -169,6 +170,7 @@ gyroState.notch2Filter[i].begin(
 #endif
       }
       break;
+    }
     default:
       break;
   }
