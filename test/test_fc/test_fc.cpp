@@ -1158,7 +1158,7 @@ void test_group11_mag_freshness()
 
   auto& mag = model.state.mag;
 
-  model.config.mag.dev = MAG_AUTO;
+  model.config.mag.dev = MAG_DEFAULT;
   mag.present = true;
   mag.sampleValid = true;
   mag.calibrationValid = true;
@@ -1188,7 +1188,7 @@ void test_group11_mag_timer_rollover()
 
   auto& mag = model.state.mag;
 
-  model.config.mag.dev = MAG_AUTO;
+  model.config.mag.dev = MAG_DEFAULT;
   mag.present = true;
   mag.sampleValid = true;
   mag.calibrationValid = true;
@@ -1282,11 +1282,11 @@ void test_group11_beginner_limits()
       model.state.setpoint.angle[AXIS_ROLL]);
 
   TEST_ASSERT_TRUE(
-      std::abs(model.state.setpoint.rate[AXIS_ROLL]) <=
+      std::fabs(model.state.setpoint.rate[AXIS_ROLL]) <=
       Utils::toRad(120.f) + 0.001f);
 
   TEST_ASSERT_TRUE(
-      std::abs(model.state.setpoint.rate[AXIS_YAW]) <=
+      std::fabs(model.state.setpoint.rate[AXIS_YAW]) <=
       Utils::toRad(90.f) + 0.001f);
 
   TEST_ASSERT_FLOAT_WITHIN(
