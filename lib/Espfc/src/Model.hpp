@@ -71,6 +71,8 @@ public:
     clearMode(MODE_AIRMODE);
     clearMode(MODE_ALTHOLD);
 
+    state.mode.airmodeAllowed = false;
+
     state.altitude.command.reset();
     state.altitude.blend = 0.f;
     state.altitude.entryThrust = 0.f;

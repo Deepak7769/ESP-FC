@@ -416,6 +416,13 @@ void Actuator::updateModeMask()
     }
   }
 
+  if (!(newMask & (1u << MODE_ARMED)) ||
+      !_model.isModeActive(MODE_ARMED) ||
+      !_model.state.mode.airmodeAllowed)
+  {
+    newMask &= ~(1u << MODE_AIRMODE);
+  }
+
   _model.updateModes(newMask);
 }
 

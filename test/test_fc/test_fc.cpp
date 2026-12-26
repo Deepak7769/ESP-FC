@@ -1064,6 +1064,88 @@ void test_angle_activation_accepts_fresh_attitude()
       actuator.canActivateMode(MODE_ANGLE));
 }
 
+void test_airmode_clears_on_switch_disarm()
+{
+  Model model;
+  Actuator actuator(model);
+
+  actuator.begin();
+
+  auto& condition = model.config.conditions[0];
+  condition.id = MODE_AIRMODE;
+  condition.ch = AXIS_AUX_1;
+  condition.min = 1300;
+  condition.max = 1700;
+
+  model.state.input.us[AXIS_AUX_1] = 1500;
+  model.state.mode.airmodeAllowed = true;
+
+  model.updateModes(
+      (1u << MODE_ARMED) |
+      (1u << MODE_AIRMODE));
+
+  actuator.updateModeMask();
+  actuator.updateAirMode();
+
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_AIRMODE));
+  TEST_ASSERT_FALSE(model.state.mode.airmodeAllowed);
+  TEST_ASSERT_TRUE(model.isSwitchActive(MODE_AIRMODE));
+
+  actuator.updateModeMask();
+
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_AIRMODE));
+}
+
+void test_airmode_forced_disarm_resets_permission()
+{
+  Model model;
+
+  model.state.mode.airmodeAllowed = true;
+
+  model.updateModes(
+      (1u << MODE_ARMED) |
+      (1u << MODE_AIRMODE));
+
+  model.disarm(DISARM_REASON_FAILSAFE);
+
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_AIRMODE));
+  TEST_ASSERT_FALSE(model.state.mode.airmodeAllowed);
+}
+
+void test_airmode_requires_threshold_after_rearm()
+{
+  Model model;
+  Actuator actuator(model);
+
+  actuator.begin();
+
+  model.config.input.airModeActivateThreshold = 40;
+  model.state.mode.airmodeAllowed = true;
+
+  model.disarm(DISARM_REASON_FAILSAFE);
+  model.updateModes(1u << MODE_ARMED);
+
+  model.state.input.us[AXIS_THRUST] = 1000;
+  actuator.updateAirMode();
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_AIRMODE));
+
+  model.state.input.us[AXIS_THRUST] = 1400;
+  actuator.updateAirMode();
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_AIRMODE));
+
+  model.state.input.us[AXIS_THRUST] = 1401;
+  actuator.updateAirMode();
+
+  TEST_ASSERT_TRUE(
+      actuator.canActivateMode(MODE_AIRMODE));
+}
+
 void test_angle_requires_switch_cycle_after_loss()
 {
   Model model;
@@ -1860,6 +1942,9 @@ int main(int argc, char** argv)
   RUN_TEST(test_altitude_reset);
   RUN_TEST(test_angle_inclination_and_limits);
   RUN_TEST(test_angle_diagonal_and_level_response);
+  RUN_TEST(test_airmode_clears_on_switch_disarm);
+  RUN_TEST(test_airmode_forced_disarm_resets_permission);
+  RUN_TEST(test_airmode_requires_threshold_after_rearm);
   RUN_TEST(test_angle_transition_and_fault);
   RUN_TEST(test_angle_gravity_qualification);
   RUN_TEST(test_angle_fusion_pipeline);
