@@ -13,6 +13,9 @@
 #include "SensorManager.hpp"
 #include "SerialManager.hpp"
 #include "TelemetryManager.hpp"
+#if defined(ESPFC_HITL)
+#include "Simulation/HitlProtocol.hpp"
+#endif
 
 namespace Espfc {
 
@@ -26,6 +29,14 @@ public:
   int update(bool externalTrigger = false, uint32_t notifications = 1);
   int updateOther();
   void timerTimeout();
+
+#if defined(ESPFC_HITL)
+  bool hitlStep(
+      const Simulation::SensorFrame& frame,
+      Simulation::MotorFrame& output);
+
+  void hitlFault();
+#endif
 
   int getGyroInterval() const
   {

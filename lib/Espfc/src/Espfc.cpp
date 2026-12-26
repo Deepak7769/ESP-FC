@@ -3,6 +3,10 @@
 #include "Hal/FastCode.hpp"
 #include "Hal/Platform.hpp"
 #include "Hal/Time.hpp"
+#if defined(ESPFC_HITL)
+#include "Simulation/HitlDevices.hpp"
+#include "Simulation/HitlProtocol.hpp"
+#endif
 
 namespace Espfc {
 
@@ -322,5 +326,134 @@ void FAST_CODE_ATTR Espfc::timerTimeout()
 
   _mixer.writeSafeOutput();
 }
+
+#if defined(ESPFC_HITL)
+
+bool Espfc::hitlStep(
+    const Simulation::SensorFrame& frame,
+    Simulation::MotorFrame& output)
+{
+  auto& sample = Simulation::sample;
+  auto& state = _model.state;
+
+  output.flags = 0;
+
+  for (size_t i = 0; i < 4; ++i)
+  {
+    output.motorUs[i] = 1000;
+  }
+
+  if (state.gyro.health.fault ||
+      _model.getRebootRequired())
+  {
+    return false;
+  }
+
+  sample.frame = frame;
+  sample.valid = true;
+  sample.gyroConsumed = false;
+
+  _mixer.resetHitlOutput();
+
+  const bool armedBefore =
+      _model.isModeActive(MODE_ARMED);
+
+  if (armedBefore && frame.rc[4] < 1700)
+  {
+    _model.disarm(DISARM_REASON_SWITCH);
+    _mixer.writeSafeOutput();
+  }
+
+  const int result = update(true, 1);
+
+  updateOther();
+
+  const bool consumed = sample.gyroConsumed;
+
+  sample.valid = false;
+  sample.gyroConsumed = true;
+
+  if (result != 1 ||
+      !consumed ||
+      state.gyro.health.fault ||
+      _model.getRebootRequired())
+  {
+    return false;
+  }
+
+  const bool armedAfter =
+      _model.isModeActive(MODE_ARMED);
+
+  const bool receiverHealthy =
+      state.input.channelsValid &&
+      !state.input.rxLoss &&
+      !state.input.rxFailSafe &&
+      state.failsafe.phase == FC_FAILSAFE_IDLE &&
+      !_model.isModeActive(MODE_FAILSAFE);
+
+  if (armedAfter &&
+      (!receiverHealthy ||
+       state.input.armReleaseRequired ||
+       frame.rc[4] < 1700))
+  {
+    return false;
+  }
+
+  if (!armedBefore || !armedAfter)
+  {
+    output.flags = Simulation::FLAG_VALID;
+    return true;
+  }
+
+  if (!_mixer.hitlOutputAccepted() ||
+      !state.gyro.health.readyAt(
+          micros(), state.loopTimer.interval))
+  {
+    return false;
+  }
+
+  for (size_t i = 0; i < 4; ++i)
+  {
+    const int value = state.output.us[i];
+
+    if (value < 1000 || value > 2000 ||
+        _model.config.output.channel[i].servo)
+    {
+      return false;
+    }
+  }
+
+  for (size_t i = 0; i < 4; ++i)
+  {
+    output.motorUs[i] =
+        static_cast<uint16_t>(state.output.us[i]);
+  }
+
+  output.flags =
+      Simulation::FLAG_VALID |
+      Simulation::FLAG_ARMED;
+
+  return true;
+}
+
+void Espfc::hitlFault()
+{
+  Simulation::sample.valid = false;
+  Simulation::sample.gyroConsumed = true;
+
+  _model.state.input.rxLoss = true;
+  _model.state.input.rxFailSafe = true;
+  _model.state.input.channelsValid = false;
+  _model.state.input.armReleaseRequired = true;
+
+  _model.state.failsafe.phase =
+      FC_FAILSAFE_RX_LOSS_DETECTED;
+
+  _mixer.resetHitlOutput();
+
+  timerTimeout();
+}
+
+#endif
 
 } // namespace Espfc

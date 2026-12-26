@@ -5,9 +5,22 @@
 #include "Output/Mixers.hpp"
 #include <algorithm>
 #include <platform.h>
-#if defined(ESPFC_HITL) && \
-    defined(ESPFC_DEV_PRESET_UNSAFE_ARMING)
+#if defined(ESPFC_HITL)
+
+#if defined(ESPFC_DEV_PRESET_UNSAFE_ARMING)
 #error "HITL requires normal arming protections"
+#endif
+
+#if defined(ESPFC_DEBUG_SERIAL) || \
+    defined(ESPFC_DEBUG_PIN)
+#error "HITL reserves its communication and output paths"
+#endif
+
+#if defined(ESPFC_DEV_PRESET_DSHOT) || \
+    defined(ESPFC_DEV_PRESET_BRUSHED)
+#error "Physical motor presets are forbidden in HITL"
+#endif
+
 #endif
 
 namespace Espfc::Output {
@@ -112,6 +125,10 @@ int Mixer::begin()
 
 int FAST_CODE_ATTR Mixer::update()
 {
+#if defined(ESPFC_HITL)
+  _hitlOutputAccepted = false;
+#endif
+
   auto& health = _model.state.gyro.health;
 
   if (!health.permitOutput(
@@ -324,7 +341,9 @@ void FAST_CODE_ATTR Mixer::writeOutput(const MixerConfig& mixer, float* out)
     return;
   }
 
-#if !defined(ESPFC_HITL)
+#if defined(ESPFC_HITL)
+  _hitlOutputAccepted = true;
+#else
   for (size_t i = 0; i < OUTPUT_CHANNELS; i++)
   {
     const OutputChannelConfig& och = _model.config.output.channel[i];
@@ -345,6 +364,10 @@ void FAST_CODE_ATTR Mixer::writeOutput(const MixerConfig& mixer, float* out)
 
 void FAST_CODE_ATTR Mixer::writeSafeOutput()
 {
+#if defined(ESPFC_HITL)
+  _hitlOutputAccepted = false;
+#endif
+
   for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
   {
     const auto& channel = _model.config.output.channel[i];
@@ -383,6 +406,9 @@ void FAST_CODE_ATTR Mixer::writeSafeOutput()
 
 void FAST_CODE_ATTR Mixer::readTelemetry()
 {
+#if defined(ESPFC_HITL)
+  return;
+#else
   Utils::Stats::Measure measure(_model.state.stats, COUNTER_MIXER_READ);
   if (!_model.config.output.dshotTelemetry || !_motor) return;
 
@@ -465,6 +491,7 @@ void FAST_CODE_ATTR Mixer::readTelemetry()
     }
     _statsCounter = 0;
   }
+#endif
 }
 
 float inline Mixer::erpmToHz(float erpm)

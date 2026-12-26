@@ -396,6 +396,12 @@ public:
   int load()
   {
 #if defined(ESPFC_HITL)
+    static_assert(
+        ESPFC_HITL_RATE == 250,
+        "Review HITL filters before changing the loop rate");
+
+    logger.begin();
+
     config.gyro.dev = GYRO_MPU6500;
     config.accel.dev = GYRO_MPU6500;
     config.mag.dev = MAG_QMC5883P;
@@ -403,6 +409,61 @@ public:
 
     config.loopSync = 1;
     config.mixerSync = 1;
+
+    config.gyro.filter = FilterConfig(FILTER_PT1, 65);
+    config.gyro.filter2 = FilterConfig(FILTER_NONE, 0);
+    config.gyro.filter3 = FilterConfig(FILTER_NONE, 0);
+
+    config.gyro.dynLpfFilter =
+        FilterConfig(FILTER_NONE, 0, 0);
+
+    config.gyro.notch1Filter =
+        FilterConfig(FILTER_NONE, 0, 0);
+
+    config.gyro.notch2Filter =
+        FilterConfig(FILTER_NONE, 0, 0);
+
+    config.gyro.dynamicFilter.count = 0;
+    config.gyro.rpmFilter.harmonics = 0;
+    config.gyro.rpmFilter.freqLpf = 60;
+
+    config.dterm.filter =
+        FilterConfig(FILTER_PT1, 40);
+
+    config.dterm.filter2 =
+        FilterConfig(FILTER_NONE, 0);
+
+    config.dterm.dynLpfFilter =
+        FilterConfig(FILTER_NONE, 0, 0);
+
+    config.dterm.notchFilter =
+        FilterConfig(FILTER_NONE, 0, 0);
+
+    config.yaw.filter =
+        FilterConfig(FILTER_PT1, 60);
+
+    config.level.ptermFilter =
+        FilterConfig(FILTER_PT1, 45);
+
+    config.accel.filter =
+        FilterConfig(FILTER_BIQUAD, 15);
+
+    config.mag.filter =
+        FilterConfig(FILTER_BIQUAD, 10);
+
+    config.baro.filter =
+        FilterConfig(FILTER_BIQUAD, 3);
+
+    config.input.filterEnable = true;
+
+    config.input.filter =
+        FilterConfig(FILTER_PT3, 25);
+
+    config.input.filterThrottle =
+        FilterConfig(FILTER_PT3, 20);
+
+    config.input.filterDerivative =
+        FilterConfig(FILTER_PT3, 25);
 
     config.mixer.type = FC_MIXER_QUADX;
 
