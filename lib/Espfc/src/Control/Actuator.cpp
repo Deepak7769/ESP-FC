@@ -202,9 +202,85 @@ void Actuator::updateModeMask()
     }
   }
 
-  _model.setArmingDisabled(ARMING_DISABLED_FAILSAFE, _model.state.failsafe.phase != FC_FAILSAFE_IDLE);
-  _model.setArmingDisabled(ARMING_DISABLED_BOXFAILSAFE, _model.isSwitchActive(MODE_FAILSAFE));
-  _model.setArmingDisabled(ARMING_DISABLED_ARM_SWITCH, _model.armingDisabled() && _model.isSwitchActive(MODE_ARMED));
+  _model.setArmingDisabled(
+      ARMING_DISABLED_FAILSAFE,
+      _model.state.failsafe.phase != FC_FAILSAFE_IDLE);
+
+  _model.setArmingDisabled(
+      ARMING_DISABLED_BOXFAILSAFE,
+      _model.isSwitchActive(MODE_FAILSAFE));
+
+  auto& input = _model.state.input;
+
+  const bool armRequested =
+      _model.isSwitchActive(MODE_ARMED);
+
+  if (input.armReleaseRequired &&
+      input.frameCount >= 5 &&
+      input.channelsValid &&
+      !input.rxLoss &&
+      !input.rxFailSafe &&
+      _model.state.failsafe.phase == FC_FAILSAFE_IDLE &&
+      !_model.isSwitchActive(MODE_FAILSAFE) &&
+      !armRequested)
+  {
+    bool armChannelValid = false;
+
+    for (size_t i = 0; i < ACTUATOR_CONDITIONS; ++i)
+    {
+      const auto& condition = _model.config.conditions[i];
+
+      if (condition.id != MODE_ARMED ||
+          condition.min >= condition.max)
+      {
+        continue;
+      }
+
+      const size_t ch = condition.ch;
+
+      if (ch < AXIS_AUX_1 ||
+          ch >= input.channelCount ||
+          ch >= INPUT_CHANNELS)
+      {
+        armChannelValid = false;
+        break;
+      }
+
+      const auto& channel = _model.config.input.channel[ch];
+
+      if (channel.min >= channel.max)
+      {
+        armChannelValid = false;
+        break;
+      }
+
+      const int32_t raw =
+          static_cast<int32_t>(input.raw[ch]) -
+          (static_cast<int32_t>(_model.config.input.midRc) - 1500);
+
+      const int32_t value =
+          Utils::mapi(raw, channel.min, channel.max, 1000, 2000);
+
+      if (value < _model.config.input.minRc ||
+          value > _model.config.input.maxRc)
+      {
+        armChannelValid = false;
+        break;
+      }
+
+      armChannelValid = true;
+    }
+
+    if (armChannelValid)
+    {
+      input.armReleaseRequired = false;
+    }
+  }
+
+  _model.setArmingDisabled(
+      ARMING_DISABLED_ARM_SWITCH,
+      input.armReleaseRequired ||
+          (_model.armingDisabled() && armRequested));
 
   if (_model.state.failsafe.phase != FC_FAILSAFE_IDLE)
   {
@@ -230,7 +306,8 @@ bool Actuator::canActivateMode(FlightMode mode)
   switch (mode)
   {
     case MODE_ARMED:
-      return !_model.armingDisabled() &&
+      return !_model.state.input.armReleaseRequired &&
+             !_model.armingDisabled() &&
              _model.isThrottleLow() &&
              _model.state.gyro.health.readyAt(
                  micros(),

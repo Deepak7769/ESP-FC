@@ -173,6 +173,7 @@ struct InputState
   bool channelsValid;
   bool rxLoss;
   bool rxFailSafe;
+  bool armReleaseRequired;
 
   uint32_t frameTime;
   uint32_t signalTime;

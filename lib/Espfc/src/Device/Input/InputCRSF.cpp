@@ -241,11 +241,14 @@ void FAST_CODE_ATTR InputCRSF::applyLinkStats(const CrsfMessage& msg)
   _linkStatsValid = true;
 }
 
-void FAST_CODE_ATTR InputCRSF::applyChannels(const CrsfMessage& msg)
+void FAST_CODE_ATTR InputCRSF::applyChannels(
+    const CrsfMessage& msg)
 {
-  if (msg.size < sizeof(CrsfData) + 2) return;
+  if (msg.size != sizeof(CrsfData) + 2) return;
 
-  const auto* data = reinterpret_cast<const CrsfData*>(msg.payload);
+  const auto* data =
+      reinterpret_cast<const CrsfData*>(msg.payload);
+
   Crsf::decodeRcDataShift8(_channels, data);
 
   _new_data = true;

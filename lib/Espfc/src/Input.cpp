@@ -13,10 +13,17 @@ Input::Input(Model& model, TelemetryManager& telemetry): _model(model), _telemet
 int Input::begin()
 {
   _device = getInputDevice();
-  _model.state.input.channelCount = _device ? _device->getChannelCount() : INPUT_CHANNELS;
+
+  _model.state.input.channelCount =
+      _device ? _device->getChannelCount() : INPUT_CHANNELS;
+
   _model.state.input.frameDelta = FRAME_TIME_DEFAULT_US;
-  _model.state.input.frameRate = 1000000ul / _model.state.input.frameDelta;
+  _model.state.input.frameRate =
+      1000000ul / _model.state.input.frameDelta;
+
   _model.state.input.frameCount = 0;
+  _model.state.input.channelsValid = false;
+  _model.state.input.armReleaseRequired = (_device == &_crsf);
 
   reload(MODEL_CHANGE_INPUT);
 
@@ -116,6 +123,54 @@ int FAST_CODE_ATTR Input::update()
   return 1;
 }
 
+bool FAST_CODE_ATTR Input::validCrsfCommand() const
+{
+  const auto& input = _model.state.input;
+  const auto& config = _model.config.input;
+
+  if (input.channelCount < AXIS_COUNT_RPYT ||
+      input.channelCount > INPUT_CHANNELS)
+  {
+    return false;
+  }
+
+  uint16_t channels[INPUT_CHANNELS]{};
+
+  _device->get(channels, input.channelCount);
+
+  for (size_t c = 0; c < input.channelCount; ++c)
+  {
+    const auto& channel = config.channel[c];
+
+    if (channel.map < 0 ||
+        static_cast<size_t>(channel.map) >= input.channelCount ||
+        channel.min >= channel.max)
+    {
+      return false;
+    }
+
+    if (c >= AXIS_COUNT_RPYT) continue;
+
+    const int32_t raw =
+        static_cast<int32_t>(channels[channel.map]) -
+        (static_cast<int32_t>(config.midRc) - PWM_RANGE_MID);
+
+    const int32_t value = Utils::mapi(
+        raw,
+        channel.min,
+        channel.max,
+        PWM_RANGE_MIN,
+        PWM_RANGE_MAX);
+
+    if (value < config.minRc || value > config.maxRc)
+    {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 InputStatus FAST_CODE_ATTR Input::readInputs()
 {
   Utils::Stats::Measure measure(_model.state.stats, COUNTER_INPUT_READ);
@@ -130,14 +185,31 @@ InputStatus FAST_CODE_ATTR Input::readInputs()
 
   if (status == INPUT_IDLE) return status;
 
-  _model.state.input.rxLoss = (status == INPUT_LOST || status == INPUT_FAILSAFE);
-  _model.state.input.rxFailSafe = (status == INPUT_FAILSAFE);
+  if (_device == &_crsf &&
+      status == INPUT_RECEIVED &&
+      !validCrsfCommand())
+  {
+    _model.state.input.channelsValid = false;
+    return INPUT_IDLE;
+  }
+
+  _model.state.input.rxLoss =
+      (status == INPUT_LOST || status == INPUT_FAILSAFE);
+
+  _model.state.input.rxFailSafe =
+      (status == INPUT_FAILSAFE);
+
   _model.state.input.frameCount++;
 
   updateFrameRate();
-  if (status != INPUT_LOST) _model.state.input.signalTime = _model.state.input.frameTime;
 
-  if (status != INPUT_LOST) processInputs();
+  if (status != INPUT_LOST)
+  {
+    _model.state.input.signalTime =
+        _model.state.input.frameTime;
+
+    processInputs();
+  }
 
   if (_model.config.debug.mode == DEBUG_RX_SIGNAL_LOSS)
   {
@@ -265,6 +337,12 @@ void FAST_CODE_ATTR Input::failsafeStage2()
   _model.state.failsafe.phase = FC_FAILSAFE_RX_LOSS_DETECTED;
   _model.state.input.rxLoss = true;
   _model.state.input.rxFailSafe = true;
+
+  if (_device == &_crsf)
+  {
+    _model.state.input.armReleaseRequired = true;
+  }
+
   if (_model.isModeActive(MODE_ARMED))
   {
     _model.state.failsafe.phase = FC_FAILSAFE_LANDED;

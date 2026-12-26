@@ -1,3 +1,5 @@
+#include "Control/Actuator.hpp"
+#include "Rc/PilotCrsf.hpp"
 #include "Device/Input/InputCRSF.hpp"
 #include "Device/Input/InputIBUS.hpp"
 #include "Device/Input/InputSBUS.hpp"
@@ -1244,6 +1246,200 @@ void test_input_crsf_silence_across_timer_rollover()
   TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
 }
 
+void test_pilot_crsf_existing_decoder()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  MockSerialStream serial;
+  TelemetryManager telemetry(model);
+  Input input(model, telemetry);
+
+  setupSerialInput(model, serial, input, SERIALRX_CRSF);
+
+  PilotLink::Controls controls{};
+
+  controls.roll = 2000;
+  controls.pitch = 1000;
+  controls.throttle = 1250;
+  controls.yaw = 1500;
+  controls.flags = PilotLink::ANGLE;
+
+  const auto frame = PilotLink::makeCrsfFrame(controls);
+
+  for (uint32_t i = 1; i <= 6; ++i)
+  {
+    When(Method(ArduinoFake(), micros)).AlwaysReturn(i * 10000);
+
+    serial.rx.insert(serial.rx.end(), frame.begin(), frame.end());
+
+    input.update();
+  }
+
+  TEST_ASSERT_TRUE(model.state.input.channelsValid);
+  TEST_ASSERT_EQUAL_UINT32(60000, model.state.input.signalTime);
+
+  TEST_ASSERT_INT_WITHIN(
+      2, 2000, model.state.input.raw[AXIS_ROLL]);
+
+  TEST_ASSERT_INT_WITHIN(
+      2, 1000, model.state.input.raw[AXIS_PITCH]);
+
+  TEST_ASSERT_INT_WITHIN(
+      2, 1250, model.state.input.raw[AXIS_THRUST]);
+
+  TEST_ASSERT_INT_WITHIN(
+      2, 1500, model.state.input.raw[AXIS_YAW]);
+}
+
+void test_invalid_crsf_does_not_refresh_signal()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  MockSerialStream serial;
+  TelemetryManager telemetry(model);
+  Input input(model, telemetry);
+
+  model.config.failsafe.delay = 4;
+
+  setupSerialInput(model, serial, input, SERIALRX_CRSF);
+
+  PilotLink::Controls controls{};
+  const auto good = PilotLink::makeCrsfFrame(controls);
+
+  for (uint32_t i = 1; i <= 6; ++i)
+  {
+    When(Method(ArduinoFake(), micros)).AlwaysReturn(i * 10000);
+
+    serial.rx.insert(serial.rx.end(), good.begin(), good.end());
+
+    input.update();
+  }
+
+  const uint32_t lastValid = model.state.input.signalTime;
+  const uint32_t count = model.state.input.frameCount;
+
+  CrsfData invalid{};
+
+  invalid.chan0 = 0;
+  invalid.chan1 = 992;
+  invalid.chan2 = 192;
+  invalid.chan3 = 992;
+
+  CrsfMessage frame{};
+  Crsf::encodeRcData(frame, invalid);
+
+  const auto* bytes = reinterpret_cast<const uint8_t*>(&frame);
+
+  for (uint32_t i = 1; i <= 21; ++i)
+  {
+    When(Method(ArduinoFake(), micros))
+        .AlwaysReturn(lastValid + i * 10000);
+
+    serial.rx.insert(
+        serial.rx.end(),
+        bytes,
+        bytes + frame.size + 2);
+
+    input.update();
+  }
+
+  TEST_ASSERT_FALSE(model.state.input.channelsValid);
+  TEST_ASSERT_EQUAL_UINT32(lastValid, model.state.input.signalTime);
+  TEST_ASSERT_EQUAL_UINT32(count, model.state.input.frameCount);
+
+  TEST_ASSERT_EQUAL(
+      FC_FAILSAFE_RX_LOSS_DETECTED,
+      model.state.failsafe.phase);
+}
+
+void test_crsf_requires_arm_release_after_failsafe()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  MockSerialStream serial;
+  TelemetryManager telemetry(model);
+  Input input(model, telemetry);
+  Control::Actuator actuator(model);
+
+  model.config.failsafe.delay = 4;
+
+  setupSerialInput(model, serial, input, SERIALRX_CRSF);
+
+  for (auto& condition : model.config.conditions)
+  {
+    condition.min = 900;
+    condition.max = 900;
+  }
+
+  auto& arm = model.config.conditions[0];
+
+  arm.id = MODE_ARMED;
+  arm.ch = AXIS_AUX_1;
+  arm.min = 1300;
+  arm.max = 2100;
+
+  PilotLink::Controls controls{};
+
+  uint32_t now = 0;
+
+  auto receive = [&]() {
+    now += 10000;
+
+    When(Method(ArduinoFake(), micros)).AlwaysReturn(now);
+
+    const auto frame = PilotLink::makeCrsfFrame(controls);
+
+    serial.rx.insert(serial.rx.end(), frame.begin(), frame.end());
+
+    input.update();
+    actuator.updateModeMask();
+  };
+
+  TEST_ASSERT_TRUE(model.state.input.armReleaseRequired);
+
+  controls.flags = PilotLink::ARM;
+
+  for (int i = 0; i < 6; ++i) receive();
+
+  TEST_ASSERT_TRUE(model.state.input.armReleaseRequired);
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+
+  controls.flags = 0;
+  receive();
+
+  TEST_ASSERT_FALSE(model.state.input.armReleaseRequired);
+
+  model.updateModes(1u << MODE_ARMED);
+
+  now += 410000;
+
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(now);
+
+  input.update();
+
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+  TEST_ASSERT_TRUE(model.state.input.armReleaseRequired);
+
+  controls.flags = PilotLink::ARM;
+
+  for (int i = 0; i < 6; ++i) receive();
+
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+  TEST_ASSERT_TRUE(model.state.input.armReleaseRequired);
+
+  controls.flags = 0;
+  receive();
+
+  TEST_ASSERT_FALSE(model.state.input.armReleaseRequired);
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+}
+
 void test_input_sbus_signal_loss_triggers_failsafe()
 {
   When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
@@ -1816,6 +2012,9 @@ int main(int argc, char** argv)
   RUN_TEST(test_crsf_gps_wire_units);
   RUN_TEST(test_crsf_barometer_wire_format);
   RUN_TEST(test_crsf_battery_percentage_limits);
+  RUN_TEST(test_pilot_crsf_existing_decoder);
+  RUN_TEST(test_invalid_crsf_does_not_refresh_signal);
+  RUN_TEST(test_crsf_requires_arm_release_after_failsafe);
   RUN_TEST(test_input_sbus_signal_loss_triggers_failsafe);
   RUN_TEST(test_input_sbus_signal_loss_keeps_last_channels);
   RUN_TEST(test_input_sbus_signal_loss_keeps_frame_rate_and_recovers);

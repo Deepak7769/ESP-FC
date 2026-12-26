@@ -43,6 +43,7 @@ public:
 
   InputStatus readInputs();
   void processInputs();
+  bool validCrsfCommand() const;
 
   bool failsafe(InputStatus status);
   void failsafeIdle();
