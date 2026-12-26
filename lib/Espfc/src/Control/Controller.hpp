@@ -31,6 +31,9 @@ private:
   Rates _rates;
   Utils::Filter _speedFilter;
   bool _lastAngle = false;
+  bool _lastHorizon = false;
+  bool _lastBeginner = false;
+  bool _lastSport = false;
   bool _wasArmed = false;
   float _blend = 1.f;
   float _fromRate[AXIS_COUNT_RP]{};

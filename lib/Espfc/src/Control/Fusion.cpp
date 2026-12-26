@@ -1,5 +1,6 @@
 #include "Control/Fusion.hpp"
 #include "Hal/FastCode.hpp"
+#include "Hal/Time.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -74,6 +75,8 @@ int FAST_CODE_ATTR Fusion::update()
   if (!_model.accelActive()) return 0;
   auto& state = _model.state;
   auto& health = state.accel.health;
+
+  state.mag.fusionValid = false;
   const auto period = state.accel.timer.interval;
   if (!period || !health.valid || !health.good) return 0;
   const uint32_t dtUs = health.fused ? uint32_t(health.last - health.lastFusion) : period;
@@ -89,8 +92,11 @@ int FAST_CODE_ATTR Fusion::update()
   if (!std::isfinite(a2)) return 0;
   const bool gravity = a2 > 0.81f && a2 < 1.21f;
   const VectorFloat correction = gravity ? a : VectorFloat{0.f, 0.f, 0.f};
-  const auto& m = state.mag.adc;
-  if (_useMag && _model.magActive() && !finite(m)) return 0;
+  _useMag = _model.config.fusion.useMag &&
+            _model.magReady(micros());
+
+  const VectorFloat m =
+      _useMag ? state.mag.adc : VectorFloat{};
 
   Quaternion q;
   switch (_model.config.fusion.mode)
@@ -157,6 +163,12 @@ int FAST_CODE_ATTR Fusion::update()
     _model.state.debug[1] = lrintf(Utils::toDeg(_model.state.attitude.euler[1]) * 10);
     _model.state.debug[2] = lrintf(Utils::toDeg(_model.state.attitude.euler[2]) * 10);
   }
+  if (_useMag && gravity)
+  {
+    state.mag.lastFusionUs = micros();
+    state.mag.fusionValid = true;
+  }
+
   return 1;
 }
 

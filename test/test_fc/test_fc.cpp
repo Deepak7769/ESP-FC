@@ -1064,6 +1064,237 @@ void test_angle_activation_accepts_fresh_attitude()
       actuator.canActivateMode(MODE_ANGLE));
 }
 
+void test_group11_mode_ids_preserved()
+{
+  TEST_ASSERT_EQUAL(0, MODE_ARMED);
+  TEST_ASSERT_EQUAL(1, MODE_AIRMODE);
+  TEST_ASSERT_EQUAL(2, MODE_ANGLE);
+  TEST_ASSERT_EQUAL(3, MODE_ALTHOLD);
+  TEST_ASSERT_EQUAL(7, MODE_BLACKBOX_ERASE);
+  TEST_ASSERT_EQUAL(8, MODE_HORIZON);
+  TEST_ASSERT_EQUAL(9, MODE_BEGINNER);
+  TEST_ASSERT_EQUAL(10, MODE_SPORT);
+  TEST_ASSERT_EQUAL(11, MODE_HEADING_HOLD);
+}
+
+void test_group11_horizon_requires_attitude()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(1100UL);
+
+  Model model;
+  Actuator actuator(model);
+
+  actuator.begin();
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_HORIZON));
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_BEGINNER));
+
+  setHealthyTestAccel(model);
+
+  model.state.accel.health.blocked = true;
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_HORIZON));
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_BEGINNER));
+}
+
+void test_group11_heading_rejected_without_mag()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(1100UL);
+
+  Model model;
+  Actuator actuator(model);
+
+  actuator.begin();
+
+  model.updateModes(
+      (1u << MODE_ARMED) |
+      (1u << MODE_ANGLE));
+
+  model.config.fusion.useMag = 1;
+
+  TEST_ASSERT_FALSE(model.magReady(1100));
+  TEST_ASSERT_FALSE(model.headingReady(1100));
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_HEADING_HOLD));
+}
+
+void test_group11_heading_disarm_reset()
+{
+  Model model;
+
+  model.updateSwitchActive(1u << MODE_HEADING_HOLD);
+
+  model.updateModes(
+      (1u << MODE_ARMED) |
+      (1u << MODE_ANGLE) |
+      (1u << MODE_HEADING_HOLD));
+
+  model.state.mode.headingCaptured = true;
+  model.state.mode.headingTarget = 1.2f;
+
+  model.disarm(DISARM_REASON_FAILSAFE);
+
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_HEADING_HOLD));
+
+  TEST_ASSERT_FALSE(model.state.mode.headingCaptured);
+  TEST_ASSERT_TRUE(model.state.mode.headingBlocked);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f, 0.f, model.state.mode.headingTarget);
+}
+
+void test_group11_mag_freshness()
+{
+  Model model;
+
+  auto& mag = model.state.mag;
+
+  model.config.mag.dev = MAG_AUTO;
+  mag.present = true;
+  mag.sampleValid = true;
+  mag.calibrationValid = true;
+  mag.calibrationState = CALIBRATION_IDLE;
+  mag.timer.rate = 50;
+  mag.timer.interval = 20000;
+  mag.lastSampleUs = 100000;
+  mag.lastChangeUs = 100000;
+  mag.adc = VectorFloat(1.f, 2.f, 3.f);
+
+  TEST_ASSERT_TRUE(model.magReady(159999));
+  TEST_ASSERT_FALSE(model.magReady(160000));
+
+  mag.sampleValid = false;
+
+  TEST_ASSERT_FALSE(model.magReady(110000));
+
+  mag.sampleValid = true;
+  mag.lastSampleUs = 1100000;
+
+  TEST_ASSERT_FALSE(model.magReady(1100000));
+}
+
+void test_group11_mag_timer_rollover()
+{
+  Model model;
+
+  auto& mag = model.state.mag;
+
+  model.config.mag.dev = MAG_AUTO;
+  mag.present = true;
+  mag.sampleValid = true;
+  mag.calibrationValid = true;
+  mag.calibrationState = CALIBRATION_IDLE;
+  mag.timer.rate = 50;
+  mag.timer.interval = 20000;
+  mag.lastSampleUs = 0xfffffff0u;
+  mag.lastChangeUs = 0xfffffff0u;
+  mag.adc = VectorFloat(1.f, 2.f, 3.f);
+
+  TEST_ASSERT_TRUE(model.magReady(1000u));
+  TEST_ASSERT_FALSE(model.magReady(70000u));
+}
+
+void test_group11_sport_conflict()
+{
+  Model model;
+  Actuator actuator(model);
+
+  actuator.begin();
+
+  model.updateSwitchActive(
+      (1u << MODE_BEGINNER) |
+      (1u << MODE_SPORT));
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(MODE_SPORT));
+}
+
+void test_group11_horizon_full_stick()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  model.state.gyro.clock = 1000;
+  model.config.gyro.dlpf = GYRO_DLPF_256;
+  model.config.loopSync = 1;
+  model.config.mixerSync = 1;
+  model.config.mixer.type = FC_MIXER_QUADX;
+  model.begin();
+
+  Controller controller(model);
+  controller.begin();
+
+  model.state.input.ch[AXIS_ROLL] = 1.f;
+  model.state.input.ch[AXIS_PITCH] = 0.f;
+
+  model.updateModes(1u << MODE_HORIZON);
+
+  controller.outerLoop();
+
+  const float expected =
+      controller.calculateSetpointRate(AXIS_ROLL, 1.f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      expected,
+      model.state.setpoint.rate[AXIS_ROLL]);
+}
+
+void test_group11_beginner_limits()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
+
+  Model model;
+  model.state.gyro.clock = 1000;
+  model.config.gyro.dlpf = GYRO_DLPF_256;
+  model.config.loopSync = 1;
+  model.config.mixerSync = 1;
+  model.config.mixer.type = FC_MIXER_QUADX;
+  model.config.level.angleLimit = 45;
+  model.config.level.rateLimit = 360;
+  model.begin();
+
+  Controller controller(model);
+  controller.begin();
+
+  model.state.input.ch[AXIS_ROLL] = 1.f;
+  model.state.input.ch[AXIS_YAW] = 1.f;
+  model.state.input.ch[AXIS_THRUST] = 0.3f;
+
+  model.updateModes(
+      (1u << MODE_ANGLE) |
+      (1u << MODE_BEGINNER));
+
+  controller.outerLoop();
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      Utils::toRad(20.f),
+      model.state.setpoint.angle[AXIS_ROLL]);
+
+  TEST_ASSERT_TRUE(
+      std::abs(model.state.setpoint.rate[AXIS_ROLL]) <=
+      Utils::toRad(120.f) + 0.001f);
+
+  TEST_ASSERT_TRUE(
+      std::abs(model.state.setpoint.rate[AXIS_YAW]) <=
+      Utils::toRad(90.f) + 0.001f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.3f,
+      model.state.setpoint.rate[AXIS_THRUST]);
+}
+
 void test_airmode_clears_on_switch_disarm()
 {
   Model model;
@@ -1942,6 +2173,15 @@ int main(int argc, char** argv)
   RUN_TEST(test_altitude_reset);
   RUN_TEST(test_angle_inclination_and_limits);
   RUN_TEST(test_angle_diagonal_and_level_response);
+  RUN_TEST(test_group11_mode_ids_preserved);
+  RUN_TEST(test_group11_horizon_requires_attitude);
+  RUN_TEST(test_group11_heading_rejected_without_mag);
+  RUN_TEST(test_group11_heading_disarm_reset);
+  RUN_TEST(test_group11_mag_freshness);
+  RUN_TEST(test_group11_mag_timer_rollover);
+  RUN_TEST(test_group11_sport_conflict);
+  RUN_TEST(test_group11_horizon_full_stick);
+  RUN_TEST(test_group11_beginner_limits);
   RUN_TEST(test_airmode_clears_on_switch_disarm);
   RUN_TEST(test_airmode_forced_disarm_resets_permission);
   RUN_TEST(test_airmode_requires_threshold_after_rearm);

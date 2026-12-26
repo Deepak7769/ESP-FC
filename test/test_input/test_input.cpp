@@ -1415,6 +1415,25 @@ void test_crsf_requires_arm_release_after_failsafe()
 
   TEST_ASSERT_FALSE(model.state.input.armReleaseRequired);
 
+  model.state.input.raw[AXIS_AUX_1] = 2500;
+  model.state.input.us[AXIS_AUX_1] = 1800;
+
+  actuator.updateModeMask();
+
+  TEST_ASSERT_TRUE(model.state.input.armReleaseRequired);
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+
+  controls.flags = PilotLink::ARM;
+  receive();
+
+  TEST_ASSERT_TRUE(model.state.input.armReleaseRequired);
+  TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
+
+  controls.flags = 0;
+  receive();
+
+  TEST_ASSERT_FALSE(model.state.input.armReleaseRequired);
+
   model.updateModes(1u << MODE_ARMED);
 
   now += 410000;

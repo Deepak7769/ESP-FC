@@ -217,6 +217,15 @@ struct MagState
   bool present;
   int rate;
 
+  bool sampleValid = false;
+  bool fusionValid = false;
+  bool rawSeen = false;
+  bool calibratedThisBoot = false;
+
+  uint32_t lastSampleUs = 0;
+  uint32_t lastChangeUs = 0;
+  uint32_t lastFusionUs = 0;
+
   VectorInt16 raw;
   VectorFloat adc;
   Utils::Filter filter[3];
@@ -332,6 +341,9 @@ struct ModeState
   uint32_t armingDisabledFlags;
   RescueConfigMode rescueConfigMode;
   bool airmodeAllowed;
+  bool headingBlocked = false;
+  bool headingCaptured = false;
+  float headingTarget = 0.f;
   uint32_t button;
 
   bool isSingleClickActive() const

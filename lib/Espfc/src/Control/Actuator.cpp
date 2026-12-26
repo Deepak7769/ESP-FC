@@ -259,15 +259,34 @@ void Actuator::updateModeMask()
 
   const uint32_t angleMask = 1u << MODE_ANGLE;
   const uint32_t altitudeMask = 1u << MODE_ALTHOLD;
+  const uint32_t horizonMask = 1u << MODE_HORIZON;
+  const uint32_t beginnerMask = 1u << MODE_BEGINNER;
+  const uint32_t sportMask = 1u << MODE_SPORT;
+
+  if (newMask & beginnerMask)
+  {
+    newMask &= ~sportMask;
+    newMask |= angleMask;
+  }
+
+  if (newMask & angleMask)
+  {
+    newMask &= ~horizonMask;
+  }
+
+  const uint32_t levelMask =
+      angleMask | horizonMask;
 
   const uint32_t assistedMask =
-      angleMask | altitudeMask;
+      levelMask | altitudeMask | beginnerMask;
 
   const bool requested =
       (newMask & assistedMask) != 0;
 
-  const bool unavailable = !_model.attitudeReady(micros()) ||
-                           ((newMask & angleMask) && !_model.levelConfigValid());
+  const bool unavailable =
+      !_model.attitudeReady(micros()) ||
+      ((newMask & levelMask) &&
+       !_model.levelConfigValid());
   if (!requested)
   {
     accelHealth.blocked = false;
@@ -333,16 +352,22 @@ void Actuator::updateModeMask()
   const bool armRequested =
       _model.isSwitchActive(MODE_ARMED);
 
-  if (input.armReleaseRequired &&
-      input.frameCount >= 5 &&
-      input.channelsValid &&
-      !input.rxLoss &&
-      !input.rxFailSafe &&
-      _model.state.failsafe.phase == FC_FAILSAFE_IDLE &&
-      !_model.isSwitchActive(MODE_FAILSAFE) &&
-      !armRequested)
+  const bool newArmRequest =
+      armRequested && !_model.isModeActive(MODE_ARMED);
+
+  if (input.armReleaseRequired || newArmRequest)
   {
+    const bool armInputHealthy =
+        input.frameCount >= 5 &&
+        input.channelsValid &&
+        !input.rxLoss &&
+        !input.rxFailSafe &&
+        micros() - input.signalTime < 200000u &&
+        _model.state.failsafe.phase == FC_FAILSAFE_IDLE &&
+        !_model.isSwitchActive(MODE_FAILSAFE);
+
     bool armChannelValid = false;
+    bool rawArmRequested = false;
 
     for (size_t i = 0; i < ACTUATOR_CONDITIONS; ++i)
     {
@@ -387,9 +412,20 @@ void Actuator::updateModeMask()
       }
 
       armChannelValid = true;
+
+      if (value > condition.min && value < condition.max)
+      {
+        rawArmRequested = true;
+      }
     }
 
-    if (armChannelValid)
+    if (!armInputHealthy ||
+        !armChannelValid ||
+        rawArmRequested != armRequested)
+    {
+      input.armReleaseRequired = true;
+    }
+    else if (!armRequested)
     {
       input.armReleaseRequired = false;
     }
@@ -403,6 +439,38 @@ void Actuator::updateModeMask()
   if (_model.state.failsafe.phase != FC_FAILSAFE_IDLE)
   {
     newMask |= (1 << MODE_FAILSAFE);
+  }
+
+  const uint32_t headingMask =
+      1u << MODE_HEADING_HOLD;
+
+  auto& mode = _model.state.mode;
+
+  const bool headingRequested =
+      _model.isSwitchActive(MODE_HEADING_HOLD);
+
+  if (!headingRequested &&
+      altitudeInputHealthy)
+  {
+    mode.headingBlocked = false;
+  }
+
+  if (headingRequested)
+  {
+    const bool headingAllowed =
+        _model.isModeActive(MODE_ARMED) &&
+        (newMask & (1u << MODE_ARMED)) &&
+        (newMask & angleMask) &&
+        !(newMask & horizonMask) &&
+        !_model.isThrottleLow() &&
+        _model.headingReady(micros());
+
+    if (!headingAllowed || mode.headingBlocked)
+    {
+      newMask &= ~headingMask;
+      mode.headingBlocked = true;
+      mode.headingCaptured = false;
+    }
   }
 
   for (size_t i = 0; i < MODE_COUNT; i++)
@@ -423,6 +491,22 @@ void Actuator::updateModeMask()
     newMask &= ~(1u << MODE_AIRMODE);
   }
 
+  if (!(newMask & angleMask))
+  {
+    newMask &= ~(headingMask | beginnerMask);
+  }
+
+  if (!(newMask & (1u << MODE_ARMED)))
+  {
+    newMask &= ~headingMask;
+  }
+
+  if (!(newMask & headingMask))
+  {
+    mode.headingCaptured = false;
+    mode.headingTarget = 0.f;
+  }
+
   _model.updateModes(newMask);
 }
 
@@ -438,15 +522,28 @@ bool Actuator::canActivateMode(FlightMode mode)
                  micros(),
                  _model.state.loopTimer.interval);
     case MODE_ANGLE:
-      return _model.levelConfigValid() && !_model.state.accel.health.blocked &&
+    case MODE_HORIZON:
+    case MODE_BEGINNER:
+      return _model.levelConfigValid() &&
+             !_model.state.accel.health.blocked &&
              _model.attitudeReady(micros());
+
+    case MODE_SPORT:
+      return !_model.isSwitchActive(MODE_BEGINNER);
+
+    case MODE_HEADING_HOLD:
+      return _model.isModeActive(MODE_ARMED) &&
+             !_model.isThrottleLow() &&
+             !_model.state.mode.headingBlocked &&
+             _model.headingReady(micros());
 
     case MODE_AIRMODE:
       return _model.state.mode.airmodeAllowed;
 
     case MODE_ALTHOLD:
       return _model.isModeActive(MODE_ARMED) &&
-             _model.isSwitchActive(MODE_ANGLE) &&
+             (_model.isSwitchActive(MODE_ANGLE) ||
+              _model.isSwitchActive(MODE_BEGINNER)) &&
              !_model.state.altitude.health.blocked &&
              Utils::AltitudeCommand::centered(
                _model.state.input.ch[AXIS_THRUST]) &&

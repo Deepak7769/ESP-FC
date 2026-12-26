@@ -12,6 +12,9 @@ Controller::Controller(Model& model): _model(model), _rates{} {}
 int Controller::begin()
 {
   _lastAngle = false;
+  _lastHorizon = false;
+  _lastBeginner = false;
+  _lastSport = false;
   _wasArmed = false;
   _blend = 1.f;
   reload(MODEL_CHANGE_RATES);
@@ -70,14 +73,29 @@ int FAST_CODE_ATTR Controller::update()
       _model.clearMode(MODE_ALTHOLD);
     }
   }
-  const bool angle = _model.isModeActive(MODE_ANGLE);
-  if ((angle || _model.isModeActive(MODE_ALTHOLD)) &&
-      (_model.state.accel.health.blocked || !_model.attitudeReady(micros()) ||
-       (angle && !_model.levelConfigValid())))
+  const bool level =
+      _model.isModeActive(MODE_ANGLE) ||
+      _model.isModeActive(MODE_HORIZON);
+
+  if ((level || _model.isModeActive(MODE_ALTHOLD)) &&
+      (_model.state.accel.health.blocked ||
+       !_model.attitudeReady(micros()) ||
+       (level && !_model.levelConfigValid())))
   {
-    if (_model.isModeActive(MODE_ARMED)) _model.state.accel.health.blocked = true;
+    if (_model.isModeActive(MODE_ARMED))
+    {
+      _model.state.accel.health.blocked = true;
+    }
+
     _model.clearMode(MODE_ANGLE);
+    _model.clearMode(MODE_HORIZON);
+    _model.clearMode(MODE_BEGINNER);
     _model.clearMode(MODE_ALTHOLD);
+    _model.clearMode(MODE_HEADING_HOLD);
+
+    _model.state.mode.headingCaptured = false;
+    _model.state.mode.headingBlocked =
+        _model.isSwitchActive(MODE_HEADING_HOLD);
   }
   if (!_model.isModeActive(MODE_ALTHOLD))
   {
@@ -130,7 +148,8 @@ int FAST_CODE_ATTR Controller::update()
     }
   }
 
-  if (_model.isModeActive(MODE_ANGLE))
+  if (_model.isModeActive(MODE_ANGLE) ||
+      _model.isModeActive(MODE_HORIZON))
   {
     for (size_t axis = 0; axis < AXIS_COUNT_RP; ++axis)
     {
@@ -227,8 +246,23 @@ void Controller::innerLoopRobot()
 void FAST_CODE_ATTR Controller::outerLoop()
 {
   const bool angle = _model.isModeActive(MODE_ANGLE);
+  const bool horizon =
+      !angle && _model.isModeActive(MODE_HORIZON);
+
+  const bool beginner =
+      _model.isModeActive(MODE_BEGINNER);
+
+  const bool sport =
+      !beginner && _model.isModeActive(MODE_SPORT);
+
   const bool armed = _model.isModeActive(MODE_ARMED);
-  const bool edge = angle != _lastAngle;
+
+  const bool edge =
+      angle != _lastAngle ||
+      horizon != _lastHorizon ||
+      beginner != _lastBeginner ||
+      sport != _lastSport;
+
   auto& state = _model.state;
   if (edge || armed != _wasArmed)
   {
@@ -245,6 +279,9 @@ void FAST_CODE_ATTR Controller::outerLoop()
     _blend = edge && armed && _wasArmed ? 0.f : 1.f;
   }
   _lastAngle = angle;
+  _lastHorizon = horizon;
+  _lastBeginner = beginner;
+  _lastSport = sport;
   _wasArmed = armed;
   if (!armed || _model.isModeActive(MODE_FAILSAFE) || state.input.rxLoss || state.input.rxFailSafe ||
       state.failsafe.phase != FC_FAILSAFE_IDLE)
@@ -252,30 +289,165 @@ void FAST_CODE_ATTR Controller::outerLoop()
     _blend = 1.f;
   }
 
-  float stick[AXIS_COUNT_RP] = {state.input.ch[AXIS_ROLL], state.input.ch[AXIS_PITCH]};
-  if (angle)
-  {
-    const float length2 = stick[0] * stick[0] + stick[1] * stick[1];
-    const float scale = Utils::toRad(_model.config.level.angleLimit) /
-                        (length2 > 1.f ? std::sqrt(length2) : 1.f);
-    for (auto& value : stick) value *= scale;
-  }
+  const float stick[AXIS_COUNT_RP] = {
+      state.input.ch[AXIS_ROLL],
+      state.input.ch[AXIS_PITCH]};
+
+  const float length2 =
+      stick[0] * stick[0] + stick[1] * stick[1];
+
+  const float deflection =
+      std::clamp(std::max(std::abs(stick[0]),
+                          std::abs(stick[1])),
+                 0.f, 1.f);
+
+  const float levelWeight =
+      angle ? 1.f :
+      horizon ? 1.f - deflection : 0.f;
+
+  const float angleLimit =
+      beginner
+          ? std::min<float>(_model.config.level.angleLimit, 20.f)
+          : _model.config.level.angleLimit;
+
+  const float rateLimit =
+      beginner
+          ? std::min<float>(_model.config.level.rateLimit, 120.f)
+          : _model.config.level.rateLimit;
+
+  const float angleScale =
+      (angle || horizon)
+          ? Utils::toRad(angleLimit) /
+                (length2 > 1.f ? std::sqrt(length2) : 1.f)
+          : 0.f;
+
+  const float limit = Utils::toRad(rateLimit);
+
   for (size_t i = 0; i < AXIS_COUNT_RP; ++i)
   {
-    state.setpoint.angle.set(i, angle ? stick[i] : 0.f);
-    float rate = angle ? state.outerPid[i].update(stick[i], state.attitude.euler[i])
-                       : calculateSetpointRate(i, stick[i]);
-    if (_blend < 1.f) rate = _fromRate[i] + _blend * (rate - _fromRate[i]);
+    const float target = stick[i] * angleScale;
+
+    state.setpoint.angle.set(i, target);
+
+    float rate = 0.f;
+
     if (angle)
     {
-      const float limit = Utils::toRad(_model.config.level.rateLimit);
+      rate = state.outerPid[i].update(
+          target, state.attitude.euler[i]);
+    }
+    else
+    {
+      const float rateCommand =
+          calculateSetpointRate(i, stick[i]);
+
+      rate = rateCommand;
+
+      if (horizon)
+      {
+        float levelRate = state.outerPid[i].update(
+            target, state.attitude.euler[i]);
+
+        levelRate = std::clamp(levelRate, -limit, limit);
+
+        rate += levelWeight * (levelRate - rateCommand);
+
+        if (levelWeight < 0.1f)
+        {
+          state.outerPid[i].resetIterm();
+        }
+      }
+    }
+
+    if (_blend < 1.f)
+    {
+      rate = _fromRate[i] +
+             _blend * (rate - _fromRate[i]);
+    }
+
+    if (angle)
+    {
       rate = std::clamp(rate, -limit, limit);
     }
+
     state.setpoint.rate[i] = rate;
   }
 
-  // Yaw rates control
-  _model.state.setpoint.rate[AXIS_YAW] = calculateSetpointRate(AXIS_YAW, _model.state.input.ch[AXIS_YAW]);
+  float yawRate = calculateSetpointRate(
+      AXIS_YAW, state.input.ch[AXIS_YAW]);
+
+  if (beginner)
+  {
+    const float yawLimit = Utils::toRad(90.f);
+    yawRate = std::clamp(yawRate, -yawLimit, yawLimit);
+  }
+
+  auto& mode = state.mode;
+
+  if (_model.isModeActive(MODE_HEADING_HOLD))
+  {
+    const float yaw = state.attitude.euler[AXIS_YAW];
+
+    const bool available =
+        armed &&
+        angle &&
+        !horizon &&
+        !mode.headingBlocked &&
+        !_model.isThrottleLow() &&
+        _model.headingReady(micros()) &&
+        std::isfinite(yaw) &&
+        std::isfinite(state.input.ch[AXIS_YAW]);
+
+    if (!available)
+    {
+      _model.clearMode(MODE_HEADING_HOLD);
+      mode.headingBlocked = true;
+      mode.headingCaptured = false;
+      mode.headingTarget = 0.f;
+    }
+    else if (std::abs(state.input.ch[AXIS_YAW]) > 0.05f)
+    {
+      mode.headingCaptured = false;
+      mode.headingTarget = yaw;
+    }
+    else
+    {
+      if (!mode.headingCaptured)
+      {
+        mode.headingTarget = yaw;
+        mode.headingCaptured = true;
+      }
+
+      constexpr float pi = 3.14159265358979323846f;
+      constexpr float twoPi = 2.f * pi;
+
+      float error = mode.headingTarget - yaw;
+
+      if (error > pi)
+      {
+        error -= twoPi;
+      }
+      else if (error < -pi)
+      {
+        error += twoPi;
+      }
+
+      const float correctionLimit =
+          Utils::toRad(30.f);
+
+      yawRate = std::clamp(
+          2.f * error,
+          -correctionLimit,
+          correctionLimit);
+    }
+  }
+  else
+  {
+    mode.headingCaptured = false;
+    mode.headingTarget = 0.f;
+  }
+
+  state.setpoint.rate[AXIS_YAW] = yawRate;
 
   if (_model.isModeActive(MODE_ALTHOLD))
   {
@@ -315,7 +487,10 @@ void FAST_CODE_ATTR Controller::innerLoop()
   {
     auto& pid = innerPid[i];
     const float fScale = pid.fScale; // disable f-term in angle mode
-    if ((_model.isModeActive(MODE_ANGLE) || _blend < 1.f) && i < AXIS_COUNT_RP)
+    if ((_model.isModeActive(MODE_ANGLE) ||
+         _model.isModeActive(MODE_HORIZON) ||
+         _blend < 1.f) &&
+        i < AXIS_COUNT_RP)
     {
       pid.fScale = 0.f;
     }

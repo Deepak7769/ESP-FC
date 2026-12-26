@@ -70,6 +70,12 @@ public:
     clearMode(MODE_ARMED);
     clearMode(MODE_AIRMODE);
     clearMode(MODE_ALTHOLD);
+    clearMode(MODE_HEADING_HOLD);
+
+    state.mode.headingCaptured = false;
+    state.mode.headingTarget = 0.f;
+    state.mode.headingBlocked =
+        isSwitchActive(MODE_HEADING_HOLD);
 
     state.mode.airmodeAllowed = false;
 
@@ -158,6 +164,50 @@ public:
   bool magActive() const
   {
     return state.mag.present && config.mag.dev != MAG_NONE;
+  }
+
+  bool magReady(uint32_t now) const
+  {
+    const auto& mag = state.mag;
+
+    if (!magActive() ||
+        !mag.sampleValid ||
+        !mag.calibrationValid ||
+        mag.calibrationState != CALIBRATION_IDLE ||
+        mag.timer.rate < 5 ||
+        !mag.timer.interval)
+    {
+      return false;
+    }
+
+    const uint32_t timeout =
+        3u * mag.timer.interval;
+
+    return now - mag.lastSampleUs < timeout &&
+           now - mag.lastChangeUs < 1000000u &&
+           std::isfinite(mag.adc.x) &&
+           std::isfinite(mag.adc.y) &&
+           std::isfinite(mag.adc.z);
+  }
+
+  bool headingReady(uint32_t now) const
+  {
+    const auto& mag = state.mag;
+
+    return config.fusion.useMag &&
+           attitudeReady(now) &&
+           magReady(now) &&
+           mag.calibratedThisBoot &&
+           mag.fusionValid &&
+           now - mag.lastFusionUs < 100000u &&
+           !state.input.rxLoss &&
+           !state.input.rxFailSafe &&
+           state.input.channelsValid &&
+           state.input.frameCount >= 5 &&
+           now - state.input.signalTime < 200000u &&
+           state.failsafe.phase == FC_FAILSAFE_IDLE &&
+           !isModeActive(MODE_FAILSAFE) &&
+           !isSwitchActive(MODE_FAILSAFE);
   }
 
   bool baroActive() const

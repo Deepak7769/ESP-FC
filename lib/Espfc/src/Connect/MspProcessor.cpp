@@ -346,7 +346,10 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
     }
 
     case MSP_BOXNAMES:
-      r.writeString("ARM;AIRMODE;ANGLE;ALTHOLD;BEEPER;FAILSAFE;BLACKBOX;BLACKBOXERASE;");
+      r.writeString(
+          "ARM;AIRMODE;ANGLE;ALTHOLD;BEEPER;FAILSAFE;"
+          "BLACKBOX;BLACKBOXERASE;HORIZON;BEGINNER;"
+          "SPORT;HEADING HOLD;");
       break;
 
     case MSP_BOXIDS:
@@ -358,6 +361,10 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       r.writeU8(MODE_FAILSAFE);
       r.writeU8(MODE_BLACKBOX);
       r.writeU8(MODE_BLACKBOX_ERASE);
+      r.writeU8(MODE_HORIZON);
+      r.writeU8(MODE_BEGINNER);
+      r.writeU8(MODE_SPORT);
+      r.writeU8(MODE_HEADING_HOLD);
       break;
 
     case MSP_MODE_RANGES:
