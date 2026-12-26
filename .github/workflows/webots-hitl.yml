@@ -1,0 +1,45 @@
+name: Webots HITL
+
+on:
+  push:
+    branches: [simulation-integration]
+
+permissions:
+  contents: read
+
+jobs:
+  hitl:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install PlatformIO
+        run: python -m pip install --upgrade platformio
+      - name: Run native_hitl tests
+        run: platformio test -e native_hitl
+      - name: Build esp32_hitl
+        run: |
+          rev="${GITHUB_SHA:0:7}"
+          export PLATFORMIO_BUILD_FLAGS="-DESPFC_REVISION=$rev -DESPFC_VERSION=0.0.0"
+          platformio run -e esp32_hitl
+          name="espfc_${rev}_esp32_hitl"
+          echo "build_name=$name" >> "$GITHUB_ENV"
+          for suffix in '' '_0x00'; do
+            src=".pio/build/esp32_hitl/firmware${suffix}.bin"
+            test -s "$src"
+            cp "$src" "${name}${suffix}.bin"
+          done
+      - name: Upload application firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.build_name }}.bin
+          path: ${{ env.build_name }}.bin
+          if-no-files-found: error
+      - name: Upload merged firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.build_name }}_0x00.bin
+          path: ${{ env.build_name }}_0x00.bin
+          if-no-files-found: error
