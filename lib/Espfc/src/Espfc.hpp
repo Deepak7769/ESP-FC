@@ -15,6 +15,7 @@
 #include "TelemetryManager.hpp"
 #if defined(ESPFC_HITL)
 #include "Simulation/HitlProtocol.hpp"
+#include "Simulation/HitlPid.hpp"
 #endif
 
 namespace Espfc {
@@ -34,6 +35,10 @@ public:
   bool hitlStep(
       const Simulation::SensorFrame& frame,
       Simulation::MotorFrame& output);
+
+  bool hitlPid(
+      const Simulation::PidFrame& request,
+      Simulation::PidFrame& response);
 
   void hitlFault();
 #endif

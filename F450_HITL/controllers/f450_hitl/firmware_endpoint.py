@@ -1,3 +1,7 @@
+import os
+
+from pathlib import Path
+
 import time
 
 from collections import deque
@@ -78,6 +82,50 @@ class FirmwareEndpoint:
             time.sleep(2.0)
 
             stream.reset_input_buffer()
+
+            profile_path = os.environ.get(
+                "F450_PID_PROFILE",
+                "",
+            ).strip()
+
+            if profile_path:
+                from pid_profile import (
+                    configure,
+                    load_profile,
+                    save_profile,
+                )
+
+                requested = load_profile(
+                    profile_path
+                )
+
+                original, readback = configure(
+                    stream,
+                    requested,
+                )
+
+                result_path = os.environ.get(
+                    "F450_PID_READBACK",
+                    "",
+                ).strip()
+
+                if result_path:
+                    save_profile(
+                        Path(result_path),
+                        readback,
+                    )
+
+                print(
+                    "Simulation PID readback verified"
+                )
+
+                print(
+                    f"Previous gains: {original}"
+                )
+
+                print(
+                    f"Applied gains: {readback}"
+                )
 
             return cls(stream)
 

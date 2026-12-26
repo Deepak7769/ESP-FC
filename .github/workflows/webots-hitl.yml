@@ -30,6 +30,7 @@ jobs:
       - name: Check Python syntax
         run: |
           python -m compileall -q F450_HITL/controllers/f450_hitl
+          python -m py_compile F450_HITL/pid_panel.py
 
       - name: Run Python regression tests
         working-directory: F450_HITL/controllers/f450_hitl

@@ -3,6 +3,8 @@
 #include "Simulation/HitlLink.hpp"
 #include "Simulation/HitlProtocol.hpp"
 #include "Simulation/HitlSession.hpp"
+#include "Simulation/HitlPid.hpp"
+#include <cstring>
 
 #include "Espfc.hpp"
 
@@ -28,6 +30,18 @@ constexpr size_t RX_BUDGET =
 HitlSession session;
 
 bool faultReported = false;
+
+uint8_t startupBuffer[sizeof(PidFrame)]{};
+
+size_t startupUsed = 0;
+
+bool startupLocked = false;
+bool pidApplied = false;
+
+uint32_t startupLastByte = 0;
+
+constexpr uint32_t PID_PACKET_TIMEOUT_US =
+    100000u;
 
 bool sendFrame(const MotorFrame& frame)
 {
@@ -66,12 +80,68 @@ void enterFault(Espfc& controller)
   faultReported = true;
 }
 
+bool sendPidFrame(const PidFrame& frame)
+{
+  if (Hal::HitlSerial::availableForWrite() <
+      sizeof(PidFrame))
+  {
+    return false;
+  }
+
+  return Hal::HitlSerial::write(
+      reinterpret_cast<const uint8_t*>(&frame),
+      sizeof(PidFrame)) == sizeof(PidFrame);
+}
+
+bool processPidFrame(Espfc& controller)
+{
+  PidFrame request{};
+  PidFrame response{};
+
+  std::memcpy(
+      &request,
+      startupBuffer,
+      sizeof(request));
+
+  startupUsed = 0;
+
+  if (!validPidFrame(request))
+  {
+    return false;
+  }
+
+  if (request.command == PID_APPLY &&
+      pidApplied)
+  {
+    return false;
+  }
+
+  if (!controller.hitlPid(
+          request,
+          response))
+  {
+    return false;
+  }
+
+  if (request.command == PID_APPLY)
+  {
+    pidApplied = true;
+  }
+
+  return sendPidFrame(response);
+}
+
 } // namespace
 
 void beginLink()
 {
   session.reset();
   faultReported = false;
+
+  startupUsed = 0;
+  startupLocked = false;
+  pidApplied = false;
+  startupLastByte = 0;
 
   if (!Hal::HitlSerial::begin(ESPFC_HITL_BAUD))
   {
@@ -93,6 +163,16 @@ void pollLink(Espfc& controller)
     return;
   }
 
+  if (!startupLocked &&
+      startupUsed != 0 &&
+      static_cast<uint32_t>(
+          micros() - startupLastByte) >=
+          PID_PACKET_TIMEOUT_US)
+  {
+    enterFault(controller);
+    return;
+  }
+
   for (size_t i = 0; i < RX_BUDGET; ++i)
   {
     if (Hal::HitlSerial::available() <= 0)
@@ -105,6 +185,76 @@ void pollLink(Espfc& controller)
     if (value < 0)
     {
       break;
+    }
+
+    if (!startupLocked)
+    {
+      const uint8_t byte =
+          static_cast<uint8_t>(value);
+
+      startupLastByte = micros();
+
+      if (startupUsed == 0)
+      {
+        if (byte == (PID_MAGIC & 0xFF))
+        {
+          startupBuffer[startupUsed++] = byte;
+        }
+
+        continue;
+      }
+
+      if (startupUsed == 1)
+      {
+        if (byte == (SENSOR_MAGIC >> 8))
+        {
+          SensorFrame ignored{};
+
+          session.push(
+              startupBuffer[0],
+              micros(),
+              ignored);
+
+          startupUsed = 0;
+          startupLocked = true;
+
+          // Fall through so that the normal sensor
+          // parser receives the second magic byte.
+        }
+        else if (byte == (PID_MAGIC >> 8))
+        {
+          startupBuffer[startupUsed++] = byte;
+          continue;
+        }
+        else
+        {
+          startupUsed = 0;
+
+          if (byte == (PID_MAGIC & 0xFF))
+          {
+            startupBuffer[startupUsed++] = byte;
+          }
+
+          continue;
+        }
+      }
+      else
+      {
+        startupBuffer[startupUsed++] = byte;
+
+        if (startupUsed == sizeof(PidFrame))
+        {
+          if (!processPidFrame(controller))
+          {
+            enterFault(controller);
+            return;
+          }
+
+          return;
+        }
+
+        continue;
+      }
     }
 
     SensorFrame sensor{};

@@ -436,6 +436,39 @@ bool Espfc::hitlStep(
   return true;
 }
 
+bool Espfc::hitlPid(
+    const Simulation::PidFrame& request,
+    Simulation::PidFrame& response)
+{
+  if (_model.isModeActive(MODE_ARMED) ||
+      !Simulation::validPidFrame(request))
+  {
+    return false;
+  }
+
+  if (request.command == Simulation::PID_APPLY)
+  {
+    if (!Simulation::applyPid(
+            _model.config.pid,
+            request))
+    {
+      return false;
+    }
+
+    if (_controller.reload(
+            MODEL_CHANGE_PID) != 1)
+    {
+      return false;
+    }
+  }
+
+  Simulation::exportPid(
+      _model.config.pid,
+      response);
+
+  return true;
+}
+
 void Espfc::hitlFault()
 {
   Simulation::sample.valid = false;

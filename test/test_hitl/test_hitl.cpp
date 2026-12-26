@@ -1,5 +1,6 @@
 #include "Simulation/HitlProtocol.hpp"
 #include "Simulation/HitlSession.hpp"
+#include "Simulation/HitlPid.hpp"
 
 #include <unity.h>
 #include <cstdint>
@@ -391,6 +392,145 @@ void test_armed_motor_range()
   TEST_ASSERT_FALSE(validMotorFrame(frame));
 }
 
+static PidFrame makePidRequest()
+{
+  PidFrame request{};
+
+  request.magic = PID_MAGIC;
+  request.version = PID_VERSION;
+  request.command = PID_APPLY;
+
+  request.gains[FC_PID_ROLL][0] = 45;
+  request.gains[FC_PID_ROLL][1] = 80;
+  request.gains[FC_PID_ROLL][2] = 24;
+
+  request.crc = pidCrc(request);
+
+  return request;
+}
+
+void test_hitl_pid_packet_size()
+{
+  TEST_ASSERT_EQUAL_UINT32(
+      36,
+      sizeof(PidFrame));
+}
+
+void test_hitl_pid_valid()
+{
+  const auto request = makePidRequest();
+
+  TEST_ASSERT_TRUE(
+      validPidFrame(request));
+}
+
+void test_hitl_pid_bad_crc()
+{
+  auto request = makePidRequest();
+
+  request.gains[0][0] ^= 1;
+
+  TEST_ASSERT_FALSE(
+      validPidFrame(request));
+}
+
+void test_hitl_pid_bad_range()
+{
+  auto request = makePidRequest();
+
+  request.gains[0][0] = 251;
+
+  request.crc = pidCrc(request);
+
+  TEST_ASSERT_FALSE(
+      validPidFrame(request));
+}
+
+void test_hitl_pid_apply()
+{
+  PidConfig gains[FC_PID_ITEM_COUNT]{};
+
+  gains[FC_PID_ROLL].F = 88;
+
+  auto request = makePidRequest();
+
+  TEST_ASSERT_TRUE(
+      applyPid(gains, request));
+
+  TEST_ASSERT_EQUAL_UINT8(
+      45,
+      gains[FC_PID_ROLL].P);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      80,
+      gains[FC_PID_ROLL].I);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      24,
+      gains[FC_PID_ROLL].D);
+
+  TEST_ASSERT_EQUAL_INT16(
+      88,
+      gains[FC_PID_ROLL].F);
+}
+
+void test_hitl_pid_readonly_rejected()
+{
+  PidConfig gains[FC_PID_ITEM_COUNT]{};
+
+  auto request = makePidRequest();
+
+  request.gains[FC_PID_POS][0] = 50;
+
+  request.crc = pidCrc(request);
+
+  TEST_ASSERT_FALSE(
+      applyPid(gains, request));
+
+  TEST_ASSERT_EQUAL_UINT8(
+      0,
+      gains[FC_PID_ROLL].P);
+}
+
+void test_hitl_pid_altitude_i_rejected()
+{
+  PidConfig gains[FC_PID_ITEM_COUNT]{};
+
+  auto request = makePidRequest();
+
+  request.gains[FC_PID_ALT][1] = 10;
+
+  request.crc = pidCrc(request);
+
+  TEST_ASSERT_FALSE(
+      applyPid(gains, request));
+}
+
+void test_hitl_pid_readback()
+{
+  PidConfig gains[FC_PID_ITEM_COUNT]{};
+
+  gains[FC_PID_PITCH].P = 47;
+  gains[FC_PID_PITCH].I = 84;
+  gains[FC_PID_PITCH].D = 27;
+
+  PidFrame response{};
+
+  exportPid(gains, response);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      PID_RESPONSE,
+      response.command);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      47,
+      response.gains[FC_PID_PITCH][0]);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      pidCrc(response),
+      response.crc);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
@@ -421,6 +561,14 @@ int main(int argc, char** argv)
   RUN_TEST(test_disarmed_motor_rejects_thrust);
   RUN_TEST(test_motor_rejects_conflicting_flags);
   RUN_TEST(test_armed_motor_range);
+  RUN_TEST(test_hitl_pid_packet_size);
+  RUN_TEST(test_hitl_pid_valid);
+  RUN_TEST(test_hitl_pid_bad_crc);
+  RUN_TEST(test_hitl_pid_bad_range);
+  RUN_TEST(test_hitl_pid_apply);
+  RUN_TEST(test_hitl_pid_readonly_rejected);
+  RUN_TEST(test_hitl_pid_altitude_i_rejected);
+  RUN_TEST(test_hitl_pid_readback);
 
   return UNITY_END();
 }
