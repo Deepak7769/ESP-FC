@@ -1,6 +1,7 @@
 #include "VoltageSensor.hpp"
 
 #include "Hal/Adc.hpp"
+#include "Hal/Time.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -12,6 +13,8 @@ int VoltageSensor::begin()
 {
   _model.state.battery.timer.setRate(100);
   _model.state.battery.samples = 50;
+  _model.state.battery.voltageSampled = false;
+  _model.state.battery.lastVoltageMs = 0;
 
 #ifdef ESPFC_ADC_VBAT
   if (_model.config.pin[PIN_INPUT_ADC_VBAT] != -1) Hal::Adc::begin(_model.config.pin[PIN_INPUT_ADC_VBAT]);
@@ -38,6 +41,9 @@ int VoltageSensor::reload(ModelChangeEvent event)
       _iFilter.begin(FilterConfig(FILTER_PT2, 2), _model.state.battery.timer.rate);
       break;
     case MODEL_CHANGE_ADC:
+      _model.state.battery.voltageSampled = false;
+      _model.state.battery.lastVoltageMs = 0;
+
       if (_model.config.vbat.source != VBAT_SOURCE_ADC)
       {
         _model.state.battery.rawVoltage = 0;
@@ -109,6 +115,18 @@ int VoltageSensor::readVbat()
   _model.state.battery.cellVoltage = _model.state.battery.voltage / std::clamp<int>(_model.state.battery.cells, 1, 6);
   _model.state.battery.percentage =
       std::clamp(Utils::map(_model.state.battery.cellVoltage, 3.4f, 4.2f, 0.0f, 100.0f), 0.0f, 100.0f);
+
+  auto& battery = _model.state.battery;
+
+  battery.voltageSampled =
+      std::isfinite(battery.voltage) &&
+      std::isfinite(battery.cellVoltage) &&
+      std::isfinite(battery.percentage);
+
+  if (battery.voltageSampled)
+  {
+    battery.lastVoltageMs = millis();
+  }
 
   if (_model.config.debug.mode == DEBUG_BATTERY)
   {

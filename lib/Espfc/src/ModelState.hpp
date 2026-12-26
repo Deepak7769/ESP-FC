@@ -85,6 +85,18 @@ public:
 class BatteryState
 {
 public:
+  static constexpr uint32_t DIAGNOSTIC_TIMEOUT_MS = 500u;
+
+  bool diagnosticReady(uint32_t nowMs) const
+  {
+    return voltageSampled &&
+           uint32_t(nowMs - lastVoltageMs) <= DIAGNOSTIC_TIMEOUT_MS &&
+           samples == 0 &&
+           cells >= 1 &&
+           cells <= 6 &&
+           voltage >= 2.0f;
+  }
+
   bool warn(int vbatCellWarning) const
   {
     if (voltage < 2.0) return false; // no battery connected
@@ -101,6 +113,8 @@ public:
   float percentage;
   int8_t cells;
   int8_t samples;
+  bool voltageSampled = false;
+  uint32_t lastVoltageMs = 0;
   Utils::Timer timer;
 };
 

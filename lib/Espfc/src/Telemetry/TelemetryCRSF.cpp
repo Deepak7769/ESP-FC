@@ -23,7 +23,6 @@ int TelemetryCRSF::process(Stream::ReadWritable& s) const
   TelemetryState next = CRSF_TELEMETRY_STATE_ATTI;
 
   const auto& gpsState = _model.state.gps;
-  const auto& baroState = _model.state.baro;
 
   const uint32_t now = micros();
 
@@ -32,9 +31,7 @@ int TelemetryCRSF::process(Stream::ReadWritable& s) const
       uint32_t(now - gpsState.lastMsgTs) < 2000000u;
 
   const bool baroReady =
-      _model.baroActive() && baroState.altitudeBiasSamples < 0 &&
-      std::isfinite(baroState.altitudeGround) &&
-      std::isfinite(baroState.vario);
+      _model.baroTelemetryReady(now);
 
   switch (_current)
   {

@@ -1013,6 +1013,7 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     static const char* const helps[] = {"available commands:", " help", " dump", " get param", " set param value ...",
                                         " cal [gyro]", " defaults", " save", " reboot", " scaler", " mixer", " stats",
                                         " status", " devinfo", " version", " logs", " gps [set_home|clear_home]",
+                                        " resources",
                                         //" load", " eeprom",
                                         //" fsinfo", " fsformat", " log",
                                         nullptr};
@@ -1524,6 +1525,16 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     s.print(millis() * 0.001, 1);
     s.println();
   }
+  else if (std::strcmp(cmd.args[0], "resources") == 0)
+  {
+    if (armed)
+    {
+      s.println("Disarm before reading resources");
+      return;
+    }
+
+    printResources(s);
+  }
   else if (std::strcmp(cmd.args[0], "stats") == 0)
   {
     printVersion(s);
@@ -1603,6 +1614,47 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     const auto& health = _model.state.gyro.health;
 
     printSensorHealth(s, micros());
+
+    const uint32_t altitudeNow = micros();
+    const auto& altitudeHealth = _model.state.altitude.health;
+
+    s.println();
+    s.println("Altitude diagnostics");
+
+    s.print("Barometer active: ");
+    s.println(_model.baroActive() ? "YES" : "NO");
+
+    s.print("Barometer bias samples remaining: ");
+    s.println(_model.state.baro.altitudeBiasSamples);
+
+    s.print("Barometer telemetry ready: ");
+    s.println(_model.baroTelemetryReady(altitudeNow) ? "YES" : "NO");
+
+    s.print("Barometer accepted samples: ");
+    s.println(altitudeHealth.sequence);
+
+    s.print("Barometer consecutive good samples: ");
+    s.println(static_cast<unsigned int>(altitudeHealth.goodSamples));
+
+    s.print("Altitude health invalidations: ");
+    s.println(altitudeHealth.errors);
+
+    s.print("Latest accepted barometer age (us): ");
+
+    if (altitudeHealth.sequence != 0u)
+    {
+      s.println(uint32_t(altitudeNow - altitudeHealth.lastBaro));
+    }
+    else
+    {
+      s.println("N/A");
+    }
+
+    s.print("Altitude estimator fresh: ");
+    s.println(altitudeHealth.readyAt(altitudeNow) ? "YES" : "NO");
+
+    s.print("Altitude blocked: ");
+    s.println(altitudeHealth.blocked ? "YES" : "NO");
 
 s.println();
 s.println("Multicore synchronization");
@@ -2137,6 +2189,97 @@ void Cli::printSensorHealth(
 
   s.print("Assisted mode blocked: ");
   s.println(accel.blocked ? "YES" : "NO");
+}
+
+void Cli::printResources(Stream::Printer& s) const
+{
+  const auto& state = _model.state;
+  const auto& stats = state.stats;
+  const auto& loop = state.loopTimer;
+
+  s.println("Resource diagnostics");
+
+  s.print("Free heap (bytes): ");
+  s.println(Hal::Board::getFreeHeap());
+
+  s.print("CPU load estimate (%): ");
+  s.print(stats.getCpuLoad(), 2);
+  s.println();
+
+  s.print("PID target period (us): ");
+  s.println(loop.interval);
+
+  s.print("Last PID scheduler period (us): ");
+
+  if (loop.iteration >= 2u)
+  {
+    s.println(loop.delta);
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.print("Measured inner PID rate (Hz): ");
+  s.print(stats.getFreq(COUNTER_INNER_PID), 1);
+  s.println();
+
+  s.print("Mean inner PID execution (us): ");
+
+  if (stats.getFreq(COUNTER_INNER_PID) > 0.0f)
+  {
+    s.print(stats.getReal(COUNTER_INNER_PID), 2);
+    s.println();
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.print("Telemetry load (%): ");
+  s.print(stats.getLoad(COUNTER_TELEMETRY), 2);
+  s.println();
+
+  s.print("Serial load (%): ");
+  s.print(stats.getLoad(COUNTER_SERIAL), 2);
+  s.println();
+
+  const auto& battery = state.battery;
+  const uint32_t nowMs = millis();
+
+  s.println();
+  s.println("Battery diagnostics");
+
+  s.print("Voltage source ADC: ");
+  s.println(_model.config.vbat.source == VBAT_SOURCE_ADC ? "YES" : "NO");
+
+  if (_model.config.vbat.source != VBAT_SOURCE_ADC ||
+      !battery.diagnosticReady(nowMs))
+  {
+    s.println("Battery measurements: N/A");
+    return;
+  }
+
+  s.print("Voltage sample age (ms): ");
+  s.println(uint32_t(nowMs - battery.lastVoltageMs));
+
+  s.print("Pack voltage (V): ");
+  s.print(battery.voltage, 2);
+  s.println();
+
+  s.print("Estimated cell count: ");
+  s.println(static_cast<int>(battery.cells));
+
+  s.print("Estimated average cell voltage (V): ");
+  s.print(battery.cellVoltage, 2);
+  s.println();
+
+  s.print("Estimated remaining (%): ");
+  s.print(battery.percentage, 1);
+  s.println();
+
+  s.print("Low voltage warning: ");
+  s.println(battery.warn(_model.config.vbat.cellWarning) ? "YES" : "NO");
 }
 
 void Cli::printStats(Stream::Printer& s) const

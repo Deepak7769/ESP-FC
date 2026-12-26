@@ -745,9 +745,81 @@ void test_cli_level_limits_follow_model()
   TEST_ASSERT_EQUAL_INT(40, second.config.level.angleLimit);
 }
 
+void test_cli_group12_resources()
+{
+  Model model;
+  Cli cli{model};
+  CliCmd cmd;
+
+  cli.process('#', cmd, printer);
+  stream.flush();
+
+  for (char c : std::string("resources\n"))
+  {
+    cli.process(c, cmd, printer);
+  }
+
+  const auto result = stream.str();
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("Resource diagnostics"));
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("Free heap (bytes): "));
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("CPU load estimate (%): "));
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("Last PID scheduler period (us): N/A"));
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("Telemetry load (%): "));
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("Battery measurements: N/A"));
+}
+
+void test_cli_group12_observed_loop_period()
+{
+  Model model;
+  Cli cli{model};
+  CliCmd cmd;
+
+  model.state.loopTimer.setInterval(1000u);
+  model.state.loopTimer.update(1000u);
+  model.state.loopTimer.update(2012u);
+
+  cli.process('#', cmd, printer);
+  stream.flush();
+
+  for (char c : std::string("resources\n"))
+  {
+    cli.process(c, cmd, printer);
+  }
+
+  const auto result = stream.str();
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("PID target period (us): 1000"));
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("Last PID scheduler period (us): 1012"));
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_cli_group12_resources);
+  RUN_TEST(test_cli_group12_observed_loop_period);
   RUN_TEST(test_cli_level_limits_follow_model);
   RUN_TEST(test_cli_health_initial);
   RUN_TEST(test_cli_health_fresh_controller);

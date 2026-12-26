@@ -2151,9 +2151,151 @@ static void test_altitude_reset()
   TEST_ASSERT_FLOAT_WITHIN(
     0.0001f, 3.f, command.target);
 }
+void test_group12_baro_telemetry_readiness()
+{
+  Model model;
+
+  model.config.baro.dev = BARO_BMP280;
+  model.state.baro.present = true;
+  model.state.baro.rate = 50;
+  model.state.baro.altitudeBiasSamples = 0;
+  model.state.baro.altitudeGround = 2.5f;
+  model.state.baro.vario = 0.1f;
+  model.state.baro.pressureRaw = 101325.0f;
+
+  auto& health = model.state.altitude.health;
+
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(100000u));
+
+  for (uint32_t i = 1; i <= 4; ++i)
+  {
+    health.acceptBaro(i * 20000u);
+  }
+
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(80000u));
+
+  health.acceptBaro(100000u);
+
+  TEST_ASSERT_TRUE(model.baroTelemetryReady(100000u));
+
+  model.state.baro.altitudeBiasSamples = 1;
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(100000u));
+
+  model.state.baro.altitudeBiasSamples = 0;
+  TEST_ASSERT_TRUE(model.baroTelemetryReady(100000u));
+
+  model.state.baro.present = false;
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(100000u));
+
+  model.state.baro.present = true;
+  model.config.baro.dev = BARO_NONE;
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(100000u));
+}
+
+void test_group12_baro_telemetry_stale_and_invalid()
+{
+  Model model;
+
+  model.config.baro.dev = BARO_BMP280;
+  model.state.baro.present = true;
+  model.state.baro.rate = 50;
+  model.state.baro.altitudeBiasSamples = 0;
+  model.state.baro.altitudeGround = 1.0f;
+  model.state.baro.vario = 0.0f;
+  model.state.baro.pressureRaw = 101325.0f;
+
+  auto& health = model.state.altitude.health;
+
+  for (uint32_t i = 1; i <= 5; ++i)
+  {
+    health.acceptBaro(i * 20000u);
+  }
+
+  TEST_ASSERT_TRUE(model.baroTelemetryReady(350000u));
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(350001u));
+
+  model.state.baro.pressureRaw = 0.0f;
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(100000u));
+
+  model.state.baro.pressureRaw = 101325.0f;
+  model.state.baro.vario = NAN;
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(100000u));
+
+  model.state.baro.vario = 0.0f;
+  model.state.baro.altitudeGround = NAN;
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(100000u));
+
+  model.state.baro.altitudeGround = 1.0f;
+  health.invalidate();
+
+  TEST_ASSERT_FALSE(model.baroTelemetryReady(100000u));
+
+  for (uint32_t i = 1; i <= 5; ++i)
+  {
+    health.acceptBaro(100000u + i * 20000u);
+  }
+
+  TEST_ASSERT_TRUE(model.baroTelemetryReady(200000u));
+}
+
+void test_group12_battery_diagnostic_readiness()
+{
+  BatteryState battery{};
+
+  TEST_ASSERT_FALSE(battery.diagnosticReady(1000u));
+
+  battery.voltageSampled = true;
+  battery.lastVoltageMs = 1000u;
+  battery.voltage = 11.7f;
+  battery.cellVoltage = 3.9f;
+  battery.percentage = 62.5f;
+  battery.cells = 3;
+  battery.samples = 0;
+
+  TEST_ASSERT_TRUE(battery.diagnosticReady(1000u));
+  TEST_ASSERT_TRUE(battery.diagnosticReady(1500u));
+  TEST_ASSERT_FALSE(battery.diagnosticReady(1501u));
+
+  battery.samples = 1;
+  TEST_ASSERT_FALSE(battery.diagnosticReady(1000u));
+
+  battery.samples = 0;
+  battery.cells = 0;
+  TEST_ASSERT_FALSE(battery.diagnosticReady(1000u));
+
+  battery.cells = 7;
+  TEST_ASSERT_FALSE(battery.diagnosticReady(1000u));
+
+  battery.cells = 3;
+  battery.voltage = 0.0f;
+  TEST_ASSERT_FALSE(battery.diagnosticReady(1000u));
+
+  battery.voltage = 11.7f;
+  battery.voltageSampled = false;
+  TEST_ASSERT_FALSE(battery.diagnosticReady(1000u));
+}
+
+void test_group12_battery_diagnostic_timer_wrap()
+{
+  BatteryState battery{};
+
+  battery.voltageSampled = true;
+  battery.lastVoltageMs = UINT32_MAX - 99u;
+  battery.voltage = 11.7f;
+  battery.cells = 3;
+  battery.samples = 0;
+
+  TEST_ASSERT_TRUE(battery.diagnosticReady(100u));
+  TEST_ASSERT_FALSE(battery.diagnosticReady(401u));
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_group12_baro_telemetry_readiness);
+  RUN_TEST(test_group12_baro_telemetry_stale_and_invalid);
+  RUN_TEST(test_group12_battery_diagnostic_readiness);
+  RUN_TEST(test_group12_battery_diagnostic_timer_wrap);
   RUN_TEST(test_altitude_pressure_limits);
   RUN_TEST(test_altitude_temperature_limits);
   RUN_TEST(test_altitude_requires_good_samples);

@@ -214,6 +214,20 @@ public:
   {
     return state.baro.present && config.baro.dev != BARO_NONE;
   }
+
+  bool baroTelemetryReady(uint32_t now) const
+  {
+    const auto& baro = state.baro;
+
+    return baroActive() &&
+           baro.rate > 0 &&
+           baro.altitudeBiasSamples == 0 &&
+           state.altitude.health.baroFresh(now) &&
+           std::isfinite(baro.altitudeGround) &&
+           std::isfinite(baro.vario) &&
+           Utils::AltitudeHealth::validPressure(baro.pressureRaw);
+  }
+
   bool altitudeReady(uint32_t now) const
   {
     const auto& altitude = state.altitude;
