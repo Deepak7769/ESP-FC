@@ -5,6 +5,10 @@
 #include "Output/Mixers.hpp"
 #include <algorithm>
 #include <platform.h>
+#if defined(ESPFC_HITL) && \
+    defined(ESPFC_DEV_PRESET_UNSAFE_ARMING)
+#error "HITL requires normal arming protections"
+#endif
 
 namespace Espfc::Output {
 
@@ -12,6 +16,7 @@ Mixer::Mixer(Model& model): _model(model), _motor(nullptr), _servo(nullptr) {}
 
 int Mixer::begin()
 {
+#if !defined(ESPFC_HITL)
   Hal::EscConfig motorConf = {
       .role = Hal::ESC_ROLE_MOTOR,
       .protocol = (Hal::EscProtocol)_model.config.output.protocol,
@@ -45,12 +50,22 @@ int Mixer::begin()
         .log(true)
         .logln(_model.config.output.servoRate);
   }
+#else
+
+  _motor = nullptr;
+  _servo = nullptr;
+
+  _model.state.mixer.escMotor = nullptr;
+  _model.state.mixer.escServo = nullptr;
+
+#endif
   _erpmToHz = Hal::EscDriver::getErpmToHzRatio(_model.config.output.motorPoles);
   _statsCounterMax = _model.state.mixer.timer.rate / 2;
   _statsCounter = 0;
 
   for (size_t i = 0; i < OUTPUT_CHANNELS; ++i)
   {
+#if !defined(ESPFC_HITL)
     const OutputChannelConfig& occ = _model.config.output.channel[i];
     if (occ.servo)
     {
@@ -65,6 +80,7 @@ int Mixer::begin()
       _motor->attach(i, _model.config.pin[PIN_OUTPUT_0 + i], 1000);
       _model.logger.info().log("MOTOR").log(i).logln(_model.config.pin[PIN_OUTPUT_0 + i]);
     }
+#endif
     _model.state.output.telemetry.errors[i] = 0;
     _model.state.output.telemetry.errorsSum[i] = 0;
     _model.state.output.telemetry.errorsCount[i] = 0;
@@ -75,7 +91,9 @@ int Mixer::begin()
     _model.state.output.telemetry.rpm[i] = 0;
     _model.state.output.telemetry.freq[i] = 0;
   }
+#if !defined(ESPFC_HITL)
   motorInitEscDevice(_motor);
+#endif
 
   _model.state.mixer.minThrottle = _model.config.output.minCommand + _model.config.output.motorIdle * 0.1f;
   _model.state.mixer.maxThrottle = _model.config.output.maxThrottle;
@@ -306,6 +324,7 @@ void FAST_CODE_ATTR Mixer::writeOutput(const MixerConfig& mixer, float* out)
     return;
   }
 
+#if !defined(ESPFC_HITL)
   for (size_t i = 0; i < OUTPUT_CHANNELS; i++)
   {
     const OutputChannelConfig& och = _model.config.output.channel[i];
@@ -321,6 +340,7 @@ void FAST_CODE_ATTR Mixer::writeOutput(const MixerConfig& mixer, float* out)
 
   if (_motor) _motor->apply();
   if (_servo) _servo->apply();
+#endif
 }
 
 void FAST_CODE_ATTR Mixer::writeSafeOutput()
@@ -337,6 +357,7 @@ void FAST_CODE_ATTR Mixer::writeSafeOutput()
     _model.state.output.us[i] = value;
     _model.state.output.disarmed[i] = value;
 
+#if !defined(ESPFC_HITL)
     if (channel.servo)
     {
       if (_servo)
@@ -351,10 +372,13 @@ void FAST_CODE_ATTR Mixer::writeSafeOutput()
         _motor->write(i, value);
       }
     }
+#endif
   }
 
+#if !defined(ESPFC_HITL)
   if (_motor) _motor->apply();
   if (_servo) _servo->apply();
+#endif
 }
 
 void FAST_CODE_ATTR Mixer::readTelemetry()

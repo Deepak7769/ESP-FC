@@ -1,4 +1,7 @@
 #include "Hardware.hpp"
+#if defined(ESPFC_HITL)
+#include "Simulation/HitlDevices.hpp"
+#endif
 #include "Device/Baro/BaroBMP085.hpp"
 #include "Device/Baro/BaroBMP280.hpp"
 #include "Device/Baro/BaroSPL06.hpp"
@@ -46,10 +49,28 @@ Hardware::Hardware(Model& model): _model(model) {}
 
 int Hardware::begin()
 {
+#if defined(ESPFC_HITL)
+  auto& state = _model.state;
+
+  state.gyro.dev = &Simulation::gyro;
+  state.gyro.present = true;
+  state.gyro.clock = ESPFC_HITL_RATE;
+
+  state.accel.present = true;
+
+  state.mag.dev = &Simulation::mag;
+  state.mag.present = true;
+  state.mag.rate = Simulation::mag.getRate();
+
+  state.baro.dev = &Simulation::baro;
+  state.baro.present = true;
+#else
   initBus();
   detectGyro();
   detectMag();
   detectBaro();
+#endif
+
   return 1;
 }
 

@@ -15,7 +15,26 @@ extern "C" void loop1();
 
 Espfc::Espfc espfc;
 
-#if ESPFC_HAL_CORE_COUNT > 1
+#if defined(ESPFC_HITL)
+
+#include "Simulation/HitlLink.hpp"
+
+void setup()
+{
+  if (!espfc.load() || !espfc.begin())
+  {
+    Hal::abort("HITL initialization failed");
+  }
+
+  Espfc::Simulation::beginLink();
+}
+
+void loop()
+{
+  Espfc::Simulation::pollLink(espfc);
+}
+
+#elif ESPFC_HAL_CORE_COUNT > 1
 
 static std::atomic<bool> setupDone{false};
 

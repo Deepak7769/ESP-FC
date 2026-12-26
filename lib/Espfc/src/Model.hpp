@@ -395,20 +395,62 @@ public:
 
   int load()
   {
+#if defined(ESPFC_HITL)
+    config.gyro.dev = GYRO_MPU6500;
+    config.accel.dev = GYRO_MPU6500;
+    config.mag.dev = MAG_QMC5883P;
+    config.baro.dev = BARO_BMP280;
+
+    config.loopSync = 1;
+    config.mixerSync = 1;
+
+    config.mixer.type = FC_MIXER_QUADX;
+
+    config.output.protocol = Hal::ESC_PROTOCOL_PWM;
+    config.output.async = false;
+    config.output.rate = ESPFC_HITL_RATE;
+    config.output.servoRate = 0;
+    config.output.dshotTelemetry = false;
+    config.output.minCommand = 1000;
+    config.output.maxThrottle = 2000;
+
+    config.blackbox.dev = BLACKBOX_DEV_NONE;
+
+    for (auto& condition : config.conditions)
+    {
+      condition = {};
+    }
+
+    config.conditions[0].id = MODE_ARMED;
+    config.conditions[0].ch = AXIS_AUX_1;
+    config.conditions[0].min = 1700;
+    config.conditions[0].max = 2100;
+
+    config.conditions[1].id = MODE_ANGLE;
+    config.conditions[1].ch = AXIS_AUX_1 + 1;
+    config.conditions[1].min = 1300;
+    config.conditions[1].max = 2100;
+
+    postLoad();
+#else
     logger.begin();
     _storage.begin();
     logger.info().log("F_CPU").logln(F_CPU);
     _storageResult = _storage.load(config);
     logStorageResult();
     postLoad();
+#endif
+
     return 1;
   }
 
   void save()
   {
+#if !defined(ESPFC_HITL)
     preSave();
     _storageResult = _storage.save(config);
     logStorageResult();
+#endif
   }
 
   bool calibrationSaved() const
@@ -538,6 +580,9 @@ public:
 
   void sanitize()
   {
+#if defined(ESPFC_HITL)
+    state.gyro.rate = ESPFC_HITL_RATE;
+#else
     // for spi gyro allow full speed mode
     if (state.gyro.dev && state.gyro.dev->getBus()->isSPI())
     {
@@ -553,6 +598,7 @@ public:
         config.loopSync = 1;
       }
     }
+#endif
 
     int loopSyncMax = 1;
     // if(config.mag.dev != MAG_NONE || config.baro.dev != BARO_NONE) loopSyncMax /= 2;
@@ -678,7 +724,12 @@ public:
     // init timers
     // sample rate = clock / ( divider + 1)
     state.gyro.timer.setRate(state.gyro.rate);
-    int accelRate = Utils::alignToClock(state.gyro.timer.rate, 500);
+#if defined(ESPFC_HITL)
+    int accelRate = 125;
+#else
+    int accelRate = Utils::alignToClock(
+        state.gyro.timer.rate, 500);
+#endif
     state.accel.timer.setRate(state.gyro.timer.rate, state.gyro.timer.rate / accelRate);
     state.loopTimer.setRate(state.gyro.timer.rate, config.loopSync);
     state.mixer.timer.setRate(state.loopTimer.rate, config.mixerSync);

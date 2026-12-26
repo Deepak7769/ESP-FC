@@ -5,6 +5,9 @@
 #include "Hal/Time.hpp"
 #include "Utils/Filter.hpp"
 #include "Utils/Math.hpp"
+#if defined(ESPFC_HITL)
+#include "Simulation/HitlInput.hpp"
+#endif
 
 namespace Espfc {
 
@@ -12,7 +15,11 @@ Input::Input(Model& model, TelemetryManager& telemetry): _model(model), _telemet
 
 int Input::begin()
 {
+#if defined(ESPFC_HITL)
+  _device = &Simulation::input;
+#else
   _device = getInputDevice();
+#endif
 
   _model.state.input.channelCount =
       _device ? _device->getChannelCount() : INPUT_CHANNELS;
@@ -23,7 +30,12 @@ int Input::begin()
 
   _model.state.input.frameCount = 0;
   _model.state.input.channelsValid = false;
-  _model.state.input.armReleaseRequired = (_device == &_crsf);
+#if defined(ESPFC_HITL)
+  _model.state.input.armReleaseRequired = true;
+#else
+  _model.state.input.armReleaseRequired =
+      (_device == &_crsf);
+#endif
 
   reload(MODEL_CHANGE_INPUT);
 
@@ -338,7 +350,9 @@ void FAST_CODE_ATTR Input::failsafeStage2()
   _model.state.input.rxLoss = true;
   _model.state.input.rxFailSafe = true;
 
+#if !defined(ESPFC_HITL)
   if (_device == &_crsf)
+#endif
   {
     _model.state.input.armReleaseRequired = true;
   }

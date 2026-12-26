@@ -17,10 +17,14 @@ int SensorManager::begin()
   _accel.begin();
   _mag.begin();
   _baro.begin();
+#if !defined(ESPFC_HITL)
   _voltage.begin();
+#endif
   _fusion.begin();
   _altitude.begin();
+#if !defined(ESPFC_HITL)
   _button.begin(_model.config.pin[PIN_BUTTON]);
+#endif
 
   return 1;
 }
@@ -33,7 +37,9 @@ int SensorManager::reload(ModelChangeEvent event)
   _baro.reload(event);
   _mag.reload(event);
   _altitude.reload(event);
+#if !defined(ESPFC_HITL)
   _voltage.reload(event);
+#endif
   return 1;
 }
 
@@ -149,7 +155,9 @@ int SensorManager::updateDelayed(bool gyroValid)
 
     _fusionUpdate = accelValid && gyroValid;
 
+#if !defined(ESPFC_HITL)
     _model.state.mode.button = _button.update();
+#endif
 
     status = 1;
   }
@@ -158,7 +166,9 @@ int SensorManager::updateDelayed(bool gyroValid)
 
   if (_mag.update()) return 1;
   if (_baro.update()) return 1;
+#if !defined(ESPFC_HITL)
   if (_voltage.update()) return 0;
+#endif
 
   return 0;
 }

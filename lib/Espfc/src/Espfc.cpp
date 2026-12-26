@@ -14,7 +14,9 @@ Espfc::Espfc()
 
 int Espfc::load()
 {
+#if !defined(ESPFC_HITL)
   PIN_DEBUG_INIT();
+#endif
   _model.load();
   _timingQueue.begin();
   _timingResults.begin();
@@ -23,9 +25,11 @@ int Espfc::load()
 
 int Espfc::begin()
 {
+#if !defined(ESPFC_HITL)
   _model.state.led.begin(_model.config.pin[PIN_LED_BLINK], _model.config.led.type, _model.config.led.invert);
 
   _serial.begin();   // requires _model.load()
+#endif
   _hardware.begin(); // requires _model.load()
   _model.begin();    // requires _hardware.begin()
   _mixer.begin();
@@ -33,8 +37,10 @@ int Espfc::begin()
   _input.begin();    // requires _serial.begin()
   _actuator.begin(); // requires _model.begin()
   _controller.begin();
+#if !defined(ESPFC_HITL)
   _blackbox.begin(); // requires _serial.begin(), _actuator.begin()
   _buzzer.begin();
+#endif
 
   _lastMixerTime = 0;
   _mixerStarted = false;
@@ -45,7 +51,9 @@ int Espfc::begin()
   _model.state.buzzer.push(BUZZER_SYSTEM_INIT);
 
   _model.setConfigChangeListener([this](ModelChangeEvent event) {
+#if !defined(ESPFC_HITL)
     _serial.reload(event);
+#endif
     _sensor.reload(event);
     _input.reload(event);
     _controller.reload(event);
@@ -160,7 +168,9 @@ int FAST_CODE_ATTR Espfc::update(bool externalTrigger, uint32_t notifications)
 
         if (spacingReady && !health.fault)
         {
+#if !defined(ESPFC_HITL)
           _blackbox.update();
+#endif
         }
 
         if (!health.fault)
@@ -210,10 +220,12 @@ int FAST_CODE_ATTR Espfc::update(bool externalTrigger, uint32_t notifications)
 
   _sensor.updateDelayed(gyroValid && !health.fault);
 
+#if !defined(ESPFC_HITL)
   _serial.update();
   _buzzer.update();
 
   state.led.update();
+#endif
   state.stats.update();
 
   return 1;
