@@ -34,7 +34,7 @@ jobs:
       matrix:
         target:
           - { name: 'esp32',   merge: true }
-          - { name: 'esp32s2', merge: true }
+          # ESP32-S2 frozen at 8b327f52 (esp32s2-frozen); maintained separately.
           - { name: 'esp32s3', merge: true }
           - { name: 'esp32c3', merge: true }
           - { name: 'rp2040',  merge: false }
