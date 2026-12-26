@@ -1,0 +1,322 @@
+#VRML_SIM R2025a utf8
+
+WorldInfo {
+  basicTimeStep 4
+  coordinateSystem "ENU"
+  gravity 9.81
+}
+
+Viewpoint {
+  orientation -0.315 0.415 0.853 2.15
+  position 2.4 -3.2 1.8
+}
+
+Background {
+  skyColor [
+    0.58 0.77 0.95
+  ]
+}
+
+DirectionalLight {
+  direction -0.4 0.3 -1
+  intensity 1
+  castShadows TRUE
+}
+
+DirectionalLight {
+  direction 0.5 -0.5 -1
+  intensity 0.4
+}
+
+Solid {
+  translation 0 0 -0.05
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.24 0.38 0.22
+        roughness 1
+        metalness 0
+      }
+      geometry Box {
+        size 100 100 0.1
+      }
+    }
+  ]
+  name "Ground"
+  boundingObject Box {
+    size 100 100 0.1
+  }
+}
+
+Solid {
+  translation 0 0 0.002
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.22 0.24 0.27
+        roughness 1
+        metalness 0
+      }
+      geometry Box {
+        size 2 2 0.004
+      }
+    }
+  ]
+  name "Landing Pad"
+  boundingObject Box {
+    size 2 2 0.004
+  }
+}
+
+DEF F450 Robot {
+  translation 0 0 0.085
+  name "ESP-FC F450"
+  controller "f450_hitl"
+  supervisor TRUE
+  synchronization TRUE
+
+  children [
+    Gyro {
+      name "gyro"
+    }
+
+    Accelerometer {
+      name "accelerometer"
+    }
+
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.08 0.09 0.11
+        roughness 0.65
+        metalness 0.15
+      }
+      geometry Box {
+        size 0.145 0.145 0.045
+      }
+    }
+
+    Pose {
+      translation 0 0 0.039
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor 0.12 0.42 0.22
+            roughness 0.7
+            metalness 0
+          }
+          geometry Box {
+            size 0.075 0.075 0.025
+          }
+        }
+      ]
+    }
+
+    Pose {
+      translation 0.07955 0.07955 0
+      rotation 0 0 1 0.785398
+      children [
+        DEF FRONT_ARM Shape {
+          appearance PBRAppearance {
+            baseColor 0.85 0.07 0.04
+            roughness 0.6
+            metalness 0
+          }
+          geometry Box {
+            size 0.225 0.027 0.025
+          }
+        }
+      ]
+    }
+
+    Pose {
+      translation 0.07955 -0.07955 0
+      rotation 0 0 1 -0.785398
+      children [
+        USE FRONT_ARM
+      ]
+    }
+
+    Pose {
+      translation -0.07955 0.07955 0
+      rotation 0 0 1 -0.785398
+      children [
+        DEF REAR_ARM Shape {
+          appearance PBRAppearance {
+            baseColor 0.90 0.90 0.90
+            roughness 0.6
+            metalness 0
+          }
+          geometry Box {
+            size 0.225 0.027 0.025
+          }
+        }
+      ]
+    }
+
+    Pose {
+      translation -0.07955 -0.07955 0
+      rotation 0 0 1 0.785398
+      children [
+        USE REAR_ARM
+      ]
+    }
+
+    Pose {
+      translation -0.159099 -0.159099 0.025
+      children [
+        DEF MOTOR Shape {
+          appearance PBRAppearance {
+            baseColor 0.12 0.12 0.14
+            roughness 0.35
+            metalness 0.7
+          }
+          geometry Cylinder {
+            radius 0.015
+            height 0.035
+          }
+        }
+      ]
+    }
+
+    Pose {
+      translation 0.159099 -0.159099 0.025
+      children [
+        USE MOTOR
+      ]
+    }
+
+    Pose {
+      translation -0.159099 0.159099 0.025
+      children [
+        USE MOTOR
+      ]
+    }
+
+    Pose {
+      translation 0.159099 0.159099 0.025
+      children [
+        USE MOTOR
+      ]
+    }
+
+    Pose {
+      translation -0.159099 -0.159099 0.048
+      children [
+        DEF PROPELLER Shape {
+          appearance PBRAppearance {
+            baseColor 0.15 0.16 0.18
+            roughness 0.4
+            metalness 0
+          }
+          geometry Box {
+            size 0.254 0.020 0.003
+          }
+        }
+      ]
+    }
+
+    Pose {
+      translation 0.159099 -0.159099 0.048
+      rotation 0 0 1 1.570796
+      children [
+        USE PROPELLER
+      ]
+    }
+
+    Pose {
+      translation -0.159099 0.159099 0.048
+      rotation 0 0 1 1.570796
+      children [
+        USE PROPELLER
+      ]
+    }
+
+    Pose {
+      translation 0.159099 0.159099 0.048
+      children [
+        USE PROPELLER
+      ]
+    }
+
+    Pose {
+      translation 0 0.065 -0.045
+      children [
+        DEF SKID Shape {
+          appearance PBRAppearance {
+            baseColor 0.13 0.13 0.14
+            roughness 0.8
+            metalness 0
+          }
+          geometry Box {
+            size 0.18 0.012 0.065
+          }
+        }
+      ]
+    }
+
+    Pose {
+      translation 0 -0.065 -0.045
+      children [
+        USE SKID
+      ]
+    }
+  ]
+
+  boundingObject Group {
+    children [
+      Box {
+        size 0.145 0.145 0.045
+      }
+
+      Pose {
+        rotation 0 0 1 0.785398
+        children [
+          Box {
+            size 0.45 0.027 0.025
+          }
+        ]
+      }
+
+      Pose {
+        rotation 0 0 1 -0.785398
+        children [
+          Box {
+            size 0.45 0.027 0.025
+          }
+        ]
+      }
+
+      Pose {
+        translation 0 0.065 -0.045
+        children [
+          Box {
+            size 0.18 0.012 0.065
+          }
+        ]
+      }
+
+      Pose {
+        translation 0 -0.065 -0.045
+        children [
+          Box {
+            size 0.18 0.012 0.065
+          }
+        ]
+      }
+    ]
+  }
+
+  physics Physics {
+    density -1
+    mass 1.5
+
+    centerOfMass [
+      0 0 0
+    ]
+
+    inertiaMatrix [
+      0.025 0.025 0.045
+      0 0 0
+    ]
+  }
+}
