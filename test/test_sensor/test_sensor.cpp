@@ -29,7 +29,10 @@ public:
   DeviceType getType() const override { return BARO_BMP280; }
   float readTemperature() override { return temperature; }
   float readPressure() override { return pressure; }
-  int getDelay(BaroDeviceMode) const override { return 0; }
+  int getDelay(BaroDeviceMode mode) const override
+  {
+    return mode == BARO_MODE_TEMP ? 0 : 19500;
+  }
   void setMode(BaroDeviceMode) override {}
   bool testConnection() override { return true; }
 
@@ -37,22 +40,33 @@ public:
   float pressure = 101325.0f;
 };
 
-static void setUpBaro(Model& model, FakeBaro& baro, Sensor::BaroSensor& sensor)
+static uint32_t baroTimeUs = 0;
+
+static void setUpBaro(Model& model, FakeBaro& baro,
+                      Sensor::BaroSensor& sensor)
 {
-  When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
-  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  baroTimeUs = 0;
+
+  When(Method(ArduinoFake(), micros)).AlwaysDo(
+    []() -> unsigned long { return baroTimeUs; });
+
+  When(Method(ArduinoFake(), millis)).AlwaysDo(
+    []() -> unsigned long { return baroTimeUs / 1000u; });
+
   model.state.gyro.timer.setRate(1000);
   model.state.baro.dev = &baro;
   model.state.baro.present = true;
   model.config.baro.dev = BARO_BMP280;
+
   TEST_ASSERT_EQUAL_INT(1, sensor.begin());
 }
 
 static void baroRun(Sensor::BaroSensor& sensor, int cycles)
 {
-  for (int i = 0; i < cycles; i++)
+  for (int i = 0; i < cycles; ++i)
   {
     sensor.read(); // temperature
+    baroTimeUs += 20000u;
     sensor.read(); // pressure
   }
 }
@@ -62,48 +76,83 @@ void test_baro_sensor_nan_holds_last_valid_sample()
   Model model;
   FakeBaro baro;
   Sensor::BaroSensor sensor(model);
+
   setUpBaro(model, baro, sensor);
 
   baro.temperature = 25.0f;
   baro.pressure = 100000.0f;
+
   sensor.read(); // init
-  baroRun(sensor, 40);
+  baroRun(sensor, 160);
+
   const auto before = model.state.baro;
+  const auto previousHealth = model.state.altitude.health;
+
   TEST_ASSERT_TRUE(std::isfinite(before.altitude));
+  TEST_ASSERT_TRUE(previousHealth.baroValid);
 
   baro.temperature = NAN;
   baro.pressure = NAN;
+
   baroRun(sensor, 5);
 
   const auto& after = model.state.baro;
-  TEST_ASSERT_EQUAL_FLOAT(before.temperatureRaw, after.temperatureRaw);
-  TEST_ASSERT_EQUAL_FLOAT(before.pressureRaw, after.pressureRaw);
-  TEST_ASSERT_FLOAT_WITHIN(0.01f, before.temperature, after.temperature);
-  TEST_ASSERT_FLOAT_WITHIN(1.0f, before.pressure, after.pressure);
-  TEST_ASSERT_FLOAT_WITHIN(0.1f, before.altitude, after.altitude);
-  TEST_ASSERT_TRUE(std::fabs(after.vario) < 5.0f);
+  const auto& health = model.state.altitude.health;
+
+  TEST_ASSERT_EQUAL_FLOAT(
+    before.temperatureRaw, after.temperatureRaw);
+
+  TEST_ASSERT_EQUAL_FLOAT(
+    before.pressureRaw, after.pressureRaw);
+
+  TEST_ASSERT_EQUAL_FLOAT(before.temperature, after.temperature);
+  TEST_ASSERT_EQUAL_FLOAT(before.pressure, after.pressure);
+  TEST_ASSERT_EQUAL_FLOAT(before.altitude, after.altitude);
+
+  TEST_ASSERT_FALSE(health.baroValid);
+
+  TEST_ASSERT_EQUAL_UINT32(
+    previousHealth.lastBaro, health.lastBaro);
+
+  TEST_ASSERT_EQUAL_UINT32(
+    previousHealth.sequence, health.sequence);
 }
 
-void test_baro_sensor_filter_keeps_converging_during_dropout()
+void test_baro_sensor_filter_stops_during_dropout()
 {
   Model model;
   FakeBaro baro;
   Sensor::BaroSensor sensor(model);
+
   setUpBaro(model, baro, sensor);
 
   baro.pressure = 100000.0f;
-  sensor.read(); // init
-  baroRun(sensor, 40);
 
-  baro.pressure = 99000.0f;
+  sensor.read(); // init
+  baroRun(sensor, 160);
+
+  baro.pressure = 99900.0f;
   baroRun(sensor, 1);
-  TEST_ASSERT_TRUE(model.state.baro.pressure > 99000.0f + 1.0f); // filter did not settle yet
+
+  const float before = model.state.baro.pressure;
+  const auto sequence = model.state.altitude.health.sequence;
+
+  TEST_ASSERT_EQUAL_FLOAT(
+    99900.0f, model.state.baro.pressureRaw);
 
   baro.pressure = NAN;
   baroRun(sensor, 40);
 
-  TEST_ASSERT_EQUAL_FLOAT(99000.0f, model.state.baro.pressureRaw);
-  TEST_ASSERT_FLOAT_WITHIN(1.0f, 99000.0f, model.state.baro.pressure);
+  TEST_ASSERT_EQUAL_FLOAT(
+    99900.0f, model.state.baro.pressureRaw);
+
+  TEST_ASSERT_EQUAL_FLOAT(
+    before, model.state.baro.pressure);
+
+  TEST_ASSERT_EQUAL_UINT32(
+    sequence, model.state.altitude.health.sequence);
+
+  TEST_ASSERT_FALSE(model.state.altitude.health.baroValid);
 }
 
 void test_baro_sensor_nan_before_first_valid_sample_is_ignored()
@@ -132,31 +181,39 @@ void test_baro_sensor_nan_before_first_valid_sample_is_ignored()
   TEST_ASSERT_TRUE(std::isfinite(model.state.baro.vario));
 }
 
-static float baroVarioAfterStep(int dropoutCycles)
+void test_baro_sensor_dropout_resets_vario()
 {
   Model model;
   FakeBaro baro;
   Sensor::BaroSensor sensor(model);
+
   setUpBaro(model, baro, sensor);
 
   sensor.read(); // init
-  baroRun(sensor, 20);
+  baroRun(sensor, 160);
+
+  TEST_ASSERT_TRUE(model.state.altitude.health.baroValid);
 
   baro.pressure = NAN;
-  baroRun(sensor, dropoutCycles);
+  baroRun(sensor, 3);
 
-  baro.pressure = 90000.0f; // large step, float noise of the settled altitude is negligible
+  TEST_ASSERT_FALSE(model.state.altitude.health.baroValid);
+
+  baro.pressure = 101225.0f;
   baroRun(sensor, 1);
-  return model.state.baro.vario;
-}
 
-void test_baro_sensor_dropout_does_not_distort_vario()
-{
-  const float direct = baroVarioAfterStep(0);
-  const float afterDropout = baroVarioAfterStep(3);
+  TEST_ASSERT_EQUAL_FLOAT(
+    101225.0f, model.state.baro.pressureRaw);
 
-  TEST_ASSERT_TRUE(std::fabs(direct) > 100.0f);
-  TEST_ASSERT_FLOAT_WITHIN(std::fabs(direct) * 0.02f, direct, afterDropout);
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.0f, model.state.baro.vario);
+
+  TEST_ASSERT_FALSE(model.state.altitude.health.baroValid);
+
+  baroRun(sensor, 4);
+
+  TEST_ASSERT_TRUE(model.state.altitude.health.baroValid);
+  TEST_ASSERT_TRUE(std::isfinite(model.state.baro.vario));
 }
 
 void test_voltage_sensor_adc_change_reset_disabled()
@@ -217,9 +274,9 @@ int main(int argc, char** argv)
 {
   UNITY_BEGIN();
   RUN_TEST(test_baro_sensor_nan_holds_last_valid_sample);
-  RUN_TEST(test_baro_sensor_filter_keeps_converging_during_dropout);
+  RUN_TEST(test_baro_sensor_filter_stops_during_dropout);
   RUN_TEST(test_baro_sensor_nan_before_first_valid_sample_is_ignored);
-  RUN_TEST(test_baro_sensor_dropout_does_not_distort_vario);
+  RUN_TEST(test_baro_sensor_dropout_resets_vario);
   RUN_TEST(test_voltage_sensor_adc_change_reset_disabled);
   RUN_TEST(test_voltage_sensor_adc_change_keep_enabled);
   RUN_TEST(test_voltage_sensor_adc_change_mixed);
