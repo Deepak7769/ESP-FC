@@ -1,9 +1,12 @@
 #include <Connect/Cli.hpp>
 #include <Hal/Ble.hpp>
 #include <Stream/Printer.hpp>
+#include <ArduinoFake.h>
 #include <cstring>
 #include <string>
 #include <unity.h>
+
+using namespace fakeit;
 
 using Cli = Espfc::Connect::Cli;
 using CliCmd = Espfc::CliCmd;
@@ -53,6 +56,8 @@ static Espfc::Stream::Printer printer{stream};
 
 void setUp(void)
 {
+  ArduinoFakeReset();
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1000UL);
   stream.flush();
 }
 
