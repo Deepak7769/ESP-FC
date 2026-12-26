@@ -72,12 +72,14 @@ int FAST_CODE_ATTR SensorManager::fusion()
           micros(),
           accel.timer.interval))
   {
+    accel.health.invalidate();
     return 0;
   }
 
   if (!_fusion.update())
   {
-    accel.health.fused = false;
+    accel.health.invalidate();
+    Utils::GyroHealth::add(accel.health.invalidSamples);
     return 0;
   }
 
@@ -90,7 +92,7 @@ int FAST_CODE_ATTR SensorManager::fusion()
       !std::isfinite(accel.world.y) ||
       !std::isfinite(accel.world.z))
   {
-    accel.health.fused = false;
+    accel.health.invalidate();
 
     Utils::GyroHealth::add(
         accel.health.invalidSamples);
@@ -115,6 +117,12 @@ int SensorManager::updateDelayed(bool gyroValid)
   int status = 0;
 
   auto& accel = _model.state.accel;
+
+  if (!gyroValid || !accel.health.sampleFresh(micros(), accel.timer.interval))
+  {
+    accel.health.invalidate();
+    _fusionUpdate = false;
+  }
 
   if (_fusionUpdate)
   {

@@ -123,13 +123,10 @@ void Actuator::updateArmingDisabled()
     const float pitch =
         _model.state.attitude.euler[AXIS_PITCH];
 
-    const float currentTilt =
-        std::max(std::fabs(roll), std::fabs(pitch));
-
+    const float up = std::cos(roll) * std::cos(pitch);
     const bool unsafeAngle =
-        !_model.attitudeReady(micros()) ||
-        !std::isfinite(currentTilt) ||
-        currentTilt > maxTiltRad;
+        !_model.attitudeReady(micros()) || !std::isfinite(up) ||
+        up < std::cos(maxTiltRad);
 
     _model.setArmingDisabled(
         ARMING_DISABLED_ANGLE,
@@ -182,21 +179,18 @@ void Actuator::updateModeMask()
   const bool requested =
       (newMask & assistedMask) != 0;
 
+  const bool unavailable = !_model.attitudeReady(micros()) ||
+                           ((newMask & angleMask) && !_model.levelConfigValid());
   if (!requested)
   {
     accelHealth.blocked = false;
   }
-  else if (!_model.attitudeReady(micros()))
+  else if (unavailable && _model.isModeActive(MODE_ARMED))
   {
-    if (_model.isModeActive(MODE_ARMED))
-    {
-      accelHealth.blocked = true;
-    }
+    accelHealth.blocked = true;
   }
 
-  if (requested &&
-      (accelHealth.blocked ||
-       !_model.attitudeReady(micros())))
+  if (requested && (accelHealth.blocked || unavailable))
   {
     newMask &= ~assistedMask;
 
@@ -242,7 +236,7 @@ bool Actuator::canActivateMode(FlightMode mode)
                  micros(),
                  _model.state.loopTimer.interval);
     case MODE_ANGLE:
-      return !_model.state.accel.health.blocked &&
+      return _model.levelConfigValid() && !_model.state.accel.health.blocked &&
              _model.attitudeReady(micros());
 
     case MODE_AIRMODE:

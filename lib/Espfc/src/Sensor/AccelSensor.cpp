@@ -84,6 +84,10 @@ int FAST_CODE_ATTR AccelSensor::update()
   const bool acquired = read() == 1;
   const bool processed = acquired && filter() == 1;
 
+  if (!processed && state.calibrationState != CALIBRATION_IDLE)
+  {
+    state.calibrationState = CALIBRATION_START;
+  }
   state.health.observe(processed, sampleTime);
 
   return processed ? 1 : 0;
@@ -180,36 +184,46 @@ int FAST_CODE_ATTR AccelSensor::filter()
 
 void FAST_CODE_ATTR AccelSensor::calibrate(VectorFloat& accel)
 {
-  switch (_model.state.accel.calibrationState)
+  auto& s = _model.state.accel;
+  if (s.calibrationState == CALIBRATION_IDLE)
   {
-    case CALIBRATION_IDLE:
-      accel -= _model.state.accel.bias;
-      break;
-    case CALIBRATION_START:
-      _model.state.accel.bias = VectorFloat(0, 0, ACCEL_G);
-      _model.state.accel.biasSamples = 2 * _model.state.accel.timer.rate;
-      _model.state.accel.calibrationState = CALIBRATION_UPDATE;
-      break;
-    case CALIBRATION_UPDATE:
-      _model.state.accel.bias += (accel - _model.state.accel.bias) * _model.state.accel.biasAlpha;
-      _model.state.accel.biasSamples--;
-      if (_model.state.accel.biasSamples <= 0)
-      {
-        _model.state.accel.calibrationState = CALIBRATION_APPLY;
-      }
-      break;
-    case CALIBRATION_APPLY:
-      _model.state.accel.bias.z -= ACCEL_G;
-      _model.state.accel.calibrationState = CALIBRATION_SAVE;
-      break;
-    case CALIBRATION_SAVE:
-      _model.finishCalibration();
-      _model.state.accel.calibrationState = CALIBRATION_IDLE;
-      break;
-    default:
-      _model.state.accel.calibrationState = CALIBRATION_IDLE;
-      break;
+    accel -= s.bias;
+    return;
   }
+
+  s.health.invalidate();
+  const auto& gyro = _model.state.gyro;
+  const bool stable = !_model.isModeActive(MODE_ARMED) && gyro.health.valid &&
+                      !gyro.health.fault && gyro.sampled.getMagnitude() < ESPFC_FUZZY_GYRO_ZERO &&
+                      std::fabs(accel.getMagnitude() - ACCEL_G) < 0.1f * ACCEL_G &&
+                      accel.z > 0.f && accel.x * accel.x + accel.y * accel.y < 0.01f * ACCEL_G * ACCEL_G &&
+                      _havePrevious && (accel - _previous).getMagnitude() < ESPFC_FUZZY_ACCEL_ZERO;
+  _previous = accel;
+  _havePrevious = true;
+  if (!stable || s.calibrationState == CALIBRATION_START)
+  {
+    _candidate = VectorFloat{0.f, 0.f, ACCEL_G};
+    s.biasSamples = 2 * s.timer.rate;
+    s.calibrationState = CALIBRATION_UPDATE;
+    return;
+  }
+  _candidate += (accel - _candidate) * s.biasAlpha;
+  if (--s.biasSamples > 0) return;
+
+  const auto previousBias = s.bias;
+  s.bias = _candidate;
+  s.bias.z -= ACCEL_G;
+  s.calibrationState = CALIBRATION_SAVE;
+  _model.finishCalibration();
+  if (!_model.calibrationSaved())
+  {
+    s.bias = previousBias;
+    for (size_t i = 0; i < AXIS_COUNT_RPY; ++i)
+      _model.config.accel.bias[i] = lrintf(s.bias[i] * 1000.f);
+    _model.setRebootRequired();
+  }
+  s.calibrationState = CALIBRATION_IDLE;
+  accel -= s.bias;
 }
 
 } // namespace Espfc::Sensor

@@ -1,5 +1,7 @@
 #include "Control/Fusion.hpp"
 #include "Hal/FastCode.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace Espfc::Control {
 
@@ -8,6 +10,8 @@ Fusion::Fusion(Model& model): _model(model), _madgwick(), _mahony(), _rtqf(), _u
 int Fusion::begin()
 {
   _useMag = _model.config.fusion.useMag;
+  _model.state.accel.health.invalidate();
+  if (!_model.state.accel.timer.rate || !_model.state.accel.timer.interval) return 0;
 
   _madgwick.begin(_model.state.accel.timer.rate);
   _madgwick.setKp(_model.config.fusion.gain * 0.05f);
@@ -31,6 +35,10 @@ int Fusion::begin()
 
 int Fusion::reload(ModelChangeEvent event)
 {
+  if (event == MODEL_CHANGE_ACCEL || event == MODEL_CHANGE_FILTER)
+  {
+    _model.state.accel.health.invalidate();
+  }
   switch (event)
   {
     case MODEL_CHANGE_FILTER: {
@@ -63,40 +71,76 @@ int FAST_CODE_ATTR Fusion::update()
 {
   Utils::Stats::Measure measure(_model.state.stats, COUNTER_IMU_FUSION);
 
-  if (_model.accelActive())
+  if (!_model.accelActive()) return 0;
+  auto& state = _model.state;
+  auto& health = state.accel.health;
+  const auto period = state.accel.timer.interval;
+  if (!period || !health.valid || !health.good) return 0;
+  const uint32_t dtUs = health.fused ? uint32_t(health.last - health.lastFusion) : period;
+  if (!dtUs || !Utils::AccelHealth::fresh(dtUs, 0, period)) return 0;
+  const float dt = dtUs * 1e-6f;
+  const auto g = state.attitude.rate;
+  const auto a = state.accel.adc.fetch();
+  const auto finite = [](const VectorFloat& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+  };
+  if (!finite(g) || !finite(a)) return 0;
+  const float a2 = a.dot(a) * ACCEL_G_INV * ACCEL_G_INV;
+  if (!std::isfinite(a2)) return 0;
+  const bool gravity = a2 > 0.81f && a2 < 1.21f;
+  const VectorFloat correction = gravity ? a : VectorFloat{0.f, 0.f, 0.f};
+  const auto& m = state.mag.adc;
+  if (_useMag && _model.magActive() && !finite(m)) return 0;
+
+  Quaternion q;
+  switch (_model.config.fusion.mode)
   {
-    const auto& g = _model.state.attitude.rate;
-    const auto a = _model.state.accel.adc.fetch();
-    const auto& m = _model.state.mag.adc;
-    Quaternion q;
+    case FUSION_MADGWICK:
+      _madgwick.setDelta(dt);
+      q = madgwickFusion(g, correction, m);
+      break;
+    case FUSION_MAHONY:
+      _mahony.setDelta(dt);
+      q = mahonyFusion(g, correction, m);
+      break;
+    case FUSION_RTQF:
+      if (!gravity) return 0;
+      _rtqf.setDelta(dt);
+      q = rtqfFusion(g, a, m);
+      break;
+    default:
+      return 0;
+  }
 
-    switch (_model.config.fusion.mode)
-    {
-      case FUSION_MADGWICK:
-        q = madgwickFusion(g, a, m);
-        break;
-      case FUSION_MAHONY:
-        q = mahonyFusion(g, a, m);
-        break;
-      case FUSION_RTQF:
-        q = rtqfFusion(g, a, m);
-        break;
-      case FUSION_NONE:
-      default:
-        break;
-    }
+  const float norm2 = Quaternion::dot(q, q);
+  if (!std::isfinite(norm2) || norm2 < 0.98f || norm2 > 1.02f) return 0;
+  q = Quaternion::ensureSign(q.getNormalized(), state.attitude.quaternion);
+  VectorFloat angles;
+  angles.eulerFromQuaternion(q);
+  auto fq = filterQuaternion(q);
+  const float filtered2 = Quaternion::dot(fq, fq);
+  if (!std::isfinite(filtered2) || filtered2 < 1e-12f) return 0;
+  fq = fq.getNormalized();
+  auto world = a.getRotated(fq);
+  if (!finite(angles) || !finite(world)) return 0;
+  const bool agrees = gravity && world.z > 0.f &&
+                      world.z * world.z >= 0.992404f * a.dot(a);
+  world.z -= ACCEL_G;
+  const float tiltCos = 1.f - 2.f * (fq.x * fq.x + fq.y * fq.y);
+  if (!std::isfinite(tiltCos)) return 0;
 
-    _model.state.attitude.quaternion = Quaternion::ensureSign(q, _model.state.attitude.quaternion);
-    _model.state.attitude.euler.eulerFromQuaternion(_model.state.attitude.quaternion);
-
-    // filter quaternion to align delay with accelerometer filtering
-    const auto fq = filterQuaternion(_model.state.attitude.quaternion).getNormalized();
-
-    auto world = a.getRotated(fq);
-    world.z -= ACCEL_G; // remove gravity
-
-    _model.state.accel.world = world;
-    _model.state.attitude.cosTheta = 1.0f - 2.0f * (fq.x * fq.x + fq.y * fq.y);
+  state.attitude.quaternion = q;
+  state.attitude.euler = angles;
+  state.accel.world = world;
+  state.attitude.cosTheta = std::clamp(tiltCos, -1.f, 1.f);
+  if (_model.calibrationActive())
+  {
+    health.aligned = false;
+    health.alignmentUs = 0;
+  }
+  else
+  {
+    health.qualify(gravity, agrees, dtUs);
   }
 
   if (_model.config.debug.mode == DEBUG_AC_ERROR)

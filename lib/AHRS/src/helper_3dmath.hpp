@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -546,7 +547,7 @@ public:
     // y =  asinf(2.0f * (q.w * q.y - q.x * q.z));
     // z = atan2f(2.0f * (q.x * q.y + q.w * q.z), 1.f - 2.0f * (q.y * q.y + q.z * q.z));
     x = atan2f(q.w * q.x + q.y * q.z, 0.5f - q.x * q.x - q.y * q.y);
-    y = asinf(-2.0f * (q.x * q.z - q.w * q.y));
+    y = asinf(std::clamp(-2.0f * (q.x * q.z - q.w * q.y), -1.0f, 1.0f));
     z = atan2f(q.x * q.y + q.w * q.z, 0.5f - q.y * q.y - q.z * q.z);
     return *this;
   }

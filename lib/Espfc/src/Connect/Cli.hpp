@@ -83,7 +83,11 @@ public:
     int32_t parse(const char* v) const;
 
     const char* name;
-    char* addr;
+    union
+    {
+      char* addr;
+      size_t offset;
+    };
     const char* const* choices;
     uint16_t maxLen;
     ParamType type;
@@ -94,7 +98,11 @@ public:
       "CLI parameter exceeds the 32-bit target memory budget");
 
   Cli(Model& model);
+private:
   static const Param* initialize(ModelConfig& c);
+  Param boundParam(size_t index) const;
+
+public:
   bool process(const char c, CliCmd& cmd, Stream::Printer& stream);
   void parse(CliCmd& cmd);
   void execute(CliCmd& cmd, Stream::Printer& s);

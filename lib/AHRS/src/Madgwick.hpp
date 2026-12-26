@@ -41,6 +41,7 @@ public:
     invSampleFreq = 1.0f / sampleFrequency;
   }
 
+  void setDelta(float seconds) { invSampleFreq = seconds; }
   void update(float gx, float gy, float gz, float ax, float ay, float az, float mx, float my, float mz);
   void update(float gx, float gy, float gz, float ax, float ay, float az);
 

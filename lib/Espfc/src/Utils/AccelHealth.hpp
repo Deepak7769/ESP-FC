@@ -17,6 +17,29 @@ struct AccelHealth
   bool valid = false;
   bool fused = false;
   bool blocked = false;
+  bool aligned = false;
+  uint32_t alignmentUs = 0;
+  uint32_t coastUs = 0;
+  uint32_t rejectedCorrections = 0;
+
+  void invalidate()
+  {
+    fused = false;
+    aligned = false;
+    alignmentUs = 0;
+    coastUs = 0;
+  }
+
+  void qualify(bool gravity, bool agrees, uint32_t elapsed)
+  {
+    if (!gravity) GyroHealth::add(rejectedCorrections);
+    if (gravity) coastUs = 0;
+    else GyroHealth::add(coastUs, elapsed);
+    if (coastUs >= 500000u) aligned = false;
+    if (!agrees) alignmentUs = 0;
+    else GyroHealth::add(alignmentUs, elapsed);
+    if (alignmentUs >= 250000u) aligned = true;
+  }
 
   static constexpr uint32_t MAX_AGE_PERIODS = 5u;
 

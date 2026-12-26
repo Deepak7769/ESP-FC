@@ -724,9 +724,31 @@ void test_cli_health_recovered_controller()
       std::string::npos);
 }
 
+void test_cli_level_limits_follow_model()
+{
+  Model first;
+  Model second;
+  Cli a{first};
+  Cli b{second};
+  CliCmd ca;
+  CliCmd cb;
+  a.process('#', ca, printer);
+  b.process('#', cb, printer);
+  for (char c : std::string("set pid_level_angle_limit 35\n")) a.process(c, ca, printer);
+  for (char c : std::string("set pid_level_angle_limit 40\n")) b.process(c, cb, printer);
+  TEST_ASSERT_EQUAL_INT(35, first.config.level.angleLimit);
+  TEST_ASSERT_EQUAL_INT(40, second.config.level.angleLimit);
+  for (char c : std::string("set pid_level_angle_limit 311\n")) b.process(c, cb, printer);
+  TEST_ASSERT_EQUAL_INT(40, second.config.level.angleLimit);
+  second.updateModes(1u << Espfc::MODE_ARMED);
+  for (char c : std::string("set pid_level_angle_limit 50\n")) b.process(c, cb, printer);
+  TEST_ASSERT_EQUAL_INT(40, second.config.level.angleLimit);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_cli_level_limits_follow_model);
   RUN_TEST(test_cli_health_initial);
   RUN_TEST(test_cli_health_fresh_controller);
   RUN_TEST(test_cli_health_stale_controller);

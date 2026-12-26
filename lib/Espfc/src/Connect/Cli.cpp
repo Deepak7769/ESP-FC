@@ -399,7 +399,7 @@ const Cli::Param* Cli::initialize(ModelConfig& c)
   static const char* tpaModeChoices[] = { "PD", "D", nullptr };
 
   size_t i = 0;
-  static const Param params[] = {
+  static Param params[] = {
 
       Param("feature_gps", &c.featureMask, 7),
       Param("feature_motor_stop", &c.featureMask, 4),
@@ -871,7 +871,24 @@ const Cli::Param* Cli::initialize(ModelConfig& c)
   };
   // clang-format on
 
+  static const bool converted = [&c]() {
+    const auto base = reinterpret_cast<uintptr_t>(&c);
+    for (auto& param : params)
+    {
+      if (!param.name) break;
+      param.offset = reinterpret_cast<uintptr_t>(param.addr) - base;
+    }
+    return true;
+  }();
+  (void)converted;
   return params;
+}
+
+Cli::Param Cli::boundParam(size_t index) const
+{
+  auto param = _params[index];
+  param.addr = reinterpret_cast<char*>(&_model.config) + param.offset;
+  return param;
 }
 
 bool Cli::process(const char c, CliCmd& cmd, Stream::Printer& stream)
@@ -979,6 +996,17 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
 
   if (!cmd.args[0]) return;
 
+  const auto command = [&](const char* name) { return std::strcmp(cmd.args[0], name) == 0; };
+  const bool armed = _model.isModeActive(MODE_ARMED);
+  if ((armed && (command("exit") || command("reboot"))) ||
+      ((armed || _model.state.accel.calibrationState != CALIBRATION_IDLE) &&
+       (command("set") || command("load") || command("save") || command("defaults") ||
+        command("preset") || (command("cal") && cmd.args[1]))))
+  {
+    s.println("Disarm and finish calibration first");
+    return;
+  }
+
   if (std::strcmp(cmd.args[0], "help") == 0)
   {
     static const char* const helps[] = {"available commands:", " help", " dump", " get param", " set param value ...",
@@ -1070,7 +1098,7 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     {
       if (!cmd.args[1] || std::strstr(_params[i].name, cmd.args[1]) != nullptr)
       {
-        print(_params[i], s);
+        print(boundParam(i), s);
         found = true;
       }
     }
@@ -1094,8 +1122,21 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     {
       if (std::strcmp(cmd.args[1], _params[i].name) == 0)
       {
-        _params[i].update(cmd.args);
-        print(_params[i], s);
+        const bool angle = std::strcmp(cmd.args[1], "pid_level_angle_limit") == 0;
+        const bool rate = std::strcmp(cmd.args[1], "pid_level_rate_limit") == 0;
+        const bool small = std::strcmp(cmd.args[1], "arming_small_angle") == 0;
+        if (angle || rate || small)
+        {
+          const auto value = toNumber(cmd.args[2]);
+          if (!value || *value < (small ? 0 : 1) || *value > (angle ? 89 : rate ? 1998 : 180))
+          {
+            s.println("Invalid angle or rate limit");
+            return;
+          }
+        }
+        auto param = boundParam(i);
+        param.update(cmd.args);
+        print(param, s);
         found = true;
         break;
       }
@@ -1111,7 +1152,7 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     s.println("defaults");
     for (size_t i = 0; _params[i].name; ++i)
     {
-      print(_params[i], s);
+      print(boundParam(i), s);
     }
     s.println("save");
   }
@@ -1230,6 +1271,7 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
     {
       if (std::strcmp(cmd.args[1], "reset_accel") == 0 || std::strcmp(cmd.args[1], "reset_all") == 0)
       {
+        _model.state.accel.health.invalidate();
         _model.state.accel.bias = {};
         s.println("OK");
       }
@@ -2081,6 +2123,14 @@ void Cli::printSensorHealth(
     s.println("N/A");
   }
 
+  s.print("Gravity aligned: ");
+  s.println(accel.aligned ? "YES" : "NO");
+  s.print("Gravity correction rejected: ");
+  s.println(accel.rejectedCorrections);
+  s.print("Gyro-only time (us): ");
+  s.println(accel.coastUs);
+  s.print("Level config valid: ");
+  s.println(_model.levelConfigValid() ? "YES" : "NO");
   s.print("Attitude ready: ");
   s.println(_model.attitudeReady(now) ? "YES" : "NO");
 

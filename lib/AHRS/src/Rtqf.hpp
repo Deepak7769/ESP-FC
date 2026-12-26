@@ -11,6 +11,7 @@ public:
   Rtqf();
 
   void begin(float sampleFrequency);
+  void setDelta(float seconds) { _dt = seconds; }
   void setKp(float kp);
 
   void update(float gx, float gy, float gz, float ax, float ay, float az, float mx, float my, float mz);

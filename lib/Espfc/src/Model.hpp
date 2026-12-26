@@ -106,6 +106,13 @@ public:
     return state.accel.present && config.accel.dev != GYRO_NONE;
   }
 
+  bool levelConfigValid() const
+  {
+    return config.level.angleLimit > 0 && config.level.angleLimit < 90 &&
+           config.level.rateLimit > 0 && config.level.rateLimit <= 1998 &&
+           config.pid[FC_PID_LEVEL].P > 0;
+  }
+
   bool attitudeReady(uint32_t now) const
   {
     const auto& accel = state.accel;
@@ -121,7 +128,8 @@ public:
       return false;
     }
 
-    if (accel.calibrationState != CALIBRATION_IDLE)
+    if (!accel.health.aligned || state.gyro.calibrationState != CALIBRATION_IDLE ||
+        state.gyro.health.fault || accel.calibrationState != CALIBRATION_IDLE)
     {
       return false;
     }
@@ -337,6 +345,11 @@ public:
     preSave();
     _storageResult = _storage.save(config);
     logStorageResult();
+  }
+
+  bool calibrationSaved() const
+  {
+    return _storageResult == STORAGE_SAVE_SUCCESS;
   }
 
   void reload()
@@ -571,10 +584,11 @@ public:
       config.serial[i].functionMask = sanitizeSerialFunctionMask(config.serial[i].functionMask);
     }
 
-    if (config.fusion.mode >= FUSION_MAX)
+    if (config.fusion.mode < FUSION_NONE || config.fusion.mode >= FUSION_MAX)
     {
-      config.fusion.mode = FUSION_MAHONY;
+      config.fusion.mode = FUSION_NONE;
     }
+    if (config.arming.smallAngle > 180) config.arming.smallAngle = 25;
 
     // only few beeper modes allowed
     config.buzzer.beeperMask &= 1 << (BUZZER_GYRO_CALIBRATED - 1) | 1 << (BUZZER_SYSTEM_INIT - 1) |
@@ -699,7 +713,7 @@ public:
 
 private:
   Utils::Storage _storage;
-  StorageResult _storageResult;
+  StorageResult _storageResult = STORAGE_NONE;
   std::function<void(ModelChangeEvent)> _onConfigChange{};
 };
 

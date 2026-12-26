@@ -138,6 +138,35 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
   r.cmd = m.cmd;
   r.version = m.version;
   r.result = 1;
+  if (m.cmd == MSP_REBOOT && _model.isModeActive(MODE_ARMED))
+  {
+    r.result = -1;
+    return;
+  }
+  if (_model.isModeActive(MODE_ARMED) || _model.state.accel.calibrationState != CALIBRATION_IDLE)
+  {
+    switch (m.cmd)
+    {
+      case MSP_SET_ADVANCED_CONFIG:
+      case MSP_SET_SIMPLIFIED_TUNING:
+      case MSP_SET_MODE_RANGE:
+      case MSP_SET_MIXER_CONFIG:
+      case MSP_SET_ACC_TRIM:
+      case MSP_SET_BOARD_ALIGNMENT_CONFIG:
+      case MSP_SET_SENSOR_ALIGNMENT:
+      case MSP_SET_SENSOR_CONFIG:
+      case MSP_SET_ARMING_CONFIG:
+      case MSP_SET_PID_ADVANCED:
+      case MSP_SET_PID:
+      case MSP_SET_FILTER_CONFIG:
+      case MSP_ACC_CALIBRATION:
+      case MSP_MAG_CALIBRATION:
+        r.result = -1;
+        return;
+      default:
+        break;
+    }
+  }
   switch (m.cmd)
   {
     case MSP_API_VERSION:
@@ -650,6 +679,7 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
         m.readU16(); // gyro 1 pitch
         m.readU16(); // gyro 1 yaw
       }
+      if (_model.config.gyro.align != gyroAlign) _model.setRebootRequired();
       _model.config.gyro.align = gyroAlign;
       break;
     }
@@ -856,13 +886,20 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       r.writeU16(_model.config.boardAlignment[2]); // yaw
       break;
 
-    case MSP_SET_BOARD_ALIGNMENT_CONFIG:
+    case MSP_SET_BOARD_ALIGNMENT_CONFIG: {
       if (!hasPayload(m, r, 6)) break;
+      const auto oldAlignment = VectorInt16{_model.config.boardAlignment[0], _model.config.boardAlignment[1],
+                                            _model.config.boardAlignment[2]};
       _model.config.boardAlignment[0] = m.readU16();
       _model.config.boardAlignment[1] = m.readU16();
       _model.config.boardAlignment[2] = m.readU16();
+      for (size_t i = 0; i < AXIS_COUNT_RPY; ++i)
+      {
+        if (_model.config.boardAlignment[i] != oldAlignment[i]) _model.setRebootRequired();
+      }
       _model.notifyConfigChange(ModelChangeEvent::MODEL_CHANGE_ACCEL);
       break;
+    }
 
     case MSP_RX_MAP:
       for (size_t i = 0; i < INPUT_CHANNELS; i++)
@@ -1489,7 +1526,13 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       m.readU16();
       if (m.remain() >= 2)
       {
-        _model.config.level.angleLimit = m.readU8();
+        const auto limit = m.readU8();
+        if (limit == 0 || limit >= 90)
+        {
+          r.result = -1;
+          return;
+        }
+        _model.config.level.angleLimit = limit;
         m.readU8(); // was pidProfile.levelSensitivity
       }
       if (m.remain() >= 4)

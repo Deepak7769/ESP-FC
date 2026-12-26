@@ -23,6 +23,9 @@ private:
   Model& _model;
   Device::GyroDevice* _gyro;
   Utils::Filter _filter[AXIS_COUNT_RPY];
+  VectorFloat _candidate{};
+  VectorFloat _previous{};
+  bool _havePrevious = false;
 };
 
 } // namespace Espfc::Sensor

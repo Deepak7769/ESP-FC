@@ -1,4 +1,6 @@
 #include "Control/Pid.hpp"
+#include "Control/Fusion.hpp"
+#include "Sensor/AccelSensor.hpp"
 #include <cmath>
 #include <limits>
 #include "Control/Actuator.hpp"
@@ -241,6 +243,8 @@ void test_controller_rates_limit()
   TEST_ASSERT_FLOAT_WITHIN(0.01f, -6.98f, controller.calculateSetpointRate(AXIS_YAW, 1.0f));
 }
 
+static void setHealthyTestAccel(Model& model);
+
 void test_controller_angle_mode_does_not_latch_fterm_scale()
 {
   When(Method(ArduinoFake(), micros)).AlwaysReturn(0);
@@ -258,10 +262,13 @@ void test_controller_angle_mode_does_not_latch_fterm_scale()
   Controller controller(model);
   controller.begin();
 
+  setHealthyTestAccel(model);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(1100UL);
   model.state.input.ch[AXIS_ROLL] = 1.f;
   model.updateModes(1 << MODE_ANGLE);
   controller.update();
 
+  TEST_ASSERT_TRUE(model.isModeActive(MODE_ANGLE));
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 1.0f, model.state.innerPid[AXIS_ROLL].fScale);
   TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, model.state.innerPid[AXIS_ROLL].fTerm);
 
@@ -949,6 +956,7 @@ static void setHealthyTestAccel(Model& model)
 
   model.state.accel.health.observe(true, 1000);
   model.state.accel.health.markFusion(1000);
+  model.state.accel.health.aligned = true;
 
   model.state.attitude.euler.x = 0.0f;
   model.state.attitude.euler.y = 0.0f;
@@ -1379,9 +1387,181 @@ void test_controller_invalid_gyro_measurement()
       model.state.innerPid[AXIS_ROLL].valid());
 }
 
+static void prepareAngle(Model& m)
+{
+  m.state.gyro.clock = 1000;
+  m.config.loopSync = 1;
+  m.config.mixerSync = 1;
+  m.config.mixer.type = FC_MIXER_QUADX;
+  m.config.level.angleLimit = 55;
+  m.config.level.rateLimit = 300;
+  m.begin();
+  setHealthyTestGyro(m);
+  setHealthyTestAccel(m);
+}
+
+void test_angle_inclination_and_limits()
+{
+  Model m;
+  prepareAngle(m);
+  Actuator a(m);
+  a.begin();
+  m.config.arming.smallAngle = 25;
+  m.state.attitude.euler = VectorFloat{Utils::toRad(20.f), Utils::toRad(20.f), 0.f};
+  a.updateArmingDisabled();
+  TEST_ASSERT_TRUE(m.getArmingDisabled(ARMING_DISABLED_ANGLE));
+  m.state.attitude.euler.y = 0.f;
+  a.updateArmingDisabled();
+  TEST_ASSERT_FALSE(m.getArmingDisabled(ARMING_DISABLED_ANGLE));
+  m.config.level.angleLimit = 90;
+  TEST_ASSERT_FALSE(a.canActivateMode(MODE_ANGLE));
+  m.config.level.angleLimit = 55;
+  m.config.level.rateLimit = -1;
+  TEST_ASSERT_FALSE(a.canActivateMode(MODE_ANGLE));
+  m.config.level.rateLimit = 300;
+  m.config.pid[FC_PID_LEVEL].P = 0;
+  TEST_ASSERT_FALSE(a.canActivateMode(MODE_ANGLE));
+}
+
+void test_angle_diagonal_and_level_response()
+{
+  Model m;
+  prepareAngle(m);
+  Controller c(m);
+  c.begin();
+  m.updateModes(1u << MODE_ANGLE);
+  m.state.input.ch[0] = 1.f;
+  m.state.input.ch[1] = -1.f;
+  m.state.input.ch[2] = 0.3f;
+  TEST_ASSERT_EQUAL_INT(1, c.update());
+  const auto& sp = m.state.setpoint;
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, Utils::toRad(55.f), sp.angle.getMagnitude());
+  TEST_ASSERT_TRUE(sp.angle.x > 0.f && sp.angle.y < 0.f);
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, c.calculateSetpointRate(AXIS_YAW, 0.3f), sp.rate[2]);
+  m.state.input.ch[0] = m.state.input.ch[1] = 0.f;
+  m.state.attitude.euler.x = 0.2f;
+  m.state.attitude.euler.y = -0.2f;
+  for (int i = 0; i < 30; ++i) TEST_ASSERT_EQUAL_INT(1, c.update());
+  TEST_ASSERT_TRUE(sp.rate[0] < 0.f && sp.rate[1] > 0.f);
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.f, sp.angle.getMagnitude());
+}
+
+void test_angle_transition_and_fault()
+{
+  Model m;
+  prepareAngle(m);
+  Controller c(m);
+  c.begin();
+  m.updateModes(1u << MODE_ARMED);
+  m.state.input.ch[0] = 0.15f;
+  TEST_ASSERT_EQUAL_INT(1, c.update());
+  auto& s = m.state;
+  const float oldRate = s.setpoint.rate[0];
+  m.updateModes((1u << MODE_ARMED) | (1u << MODE_ANGLE));
+  s.input.ch[0] = 0.f;
+  s.outerPid[0].iTerm = 0.4f;
+  TEST_ASSERT_EQUAL_INT(1, c.update());
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, oldRate, s.setpoint.rate[0]);
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.f, s.outerPid[0].iTerm);
+  for (int i = 0; i < 60; ++i) TEST_ASSERT_EQUAL_INT(1, c.update());
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.f, s.setpoint.rate[0]);
+  s.input.ch[0] = 0.15f;
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(6000UL);
+  TEST_ASSERT_EQUAL_INT(1, c.update());
+  TEST_ASSERT_FALSE(m.isModeActive(MODE_ANGLE));
+  TEST_ASSERT_TRUE(m.isModeActive(MODE_ARMED));
+  TEST_ASSERT_TRUE(s.accel.health.blocked);
+  TEST_ASSERT_FALSE(m.getRebootRequired());
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.f, s.setpoint.rate[0]);
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.f, s.innerPid[0].fTerm);
+  s.input.rxLoss = true;
+  TEST_ASSERT_EQUAL_INT(1, c.update());
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, oldRate, s.setpoint.rate[0]);
+}
+
+void test_angle_gravity_qualification()
+{
+  Utils::AccelHealth h{};
+  h.qualify(true, true, 249999u);
+  TEST_ASSERT_FALSE(h.aligned);
+  h.qualify(true, false, 1u);
+  h.qualify(true, true, 250000u);
+  TEST_ASSERT_TRUE(h.aligned);
+  h.qualify(false, false, 499999u);
+  TEST_ASSERT_TRUE(h.aligned);
+  h.qualify(false, false, 1u);
+  TEST_ASSERT_FALSE(h.aligned);
+  TEST_ASSERT_EQUAL_UINT32(2, h.rejectedCorrections);
+  h.blocked = true;
+  h.invalidate();
+  TEST_ASSERT_TRUE(h.blocked);
+  TEST_ASSERT_FALSE(h.fused);
+}
+
+void test_angle_fusion_pipeline()
+{
+  Model m;
+  prepareAngle(m);
+  auto& s = m.state;
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0UL);
+  m.logger.begin(128);
+  Control::Fusion f(m);
+  TEST_ASSERT_EQUAL_INT(1, f.begin());
+  s.accel.adc.store({0.f, 0.f, ACCEL_G});
+  uint32_t now = UINT32_MAX - 100000u;
+  for (int i = 0; i < 300; ++i)
+  {
+    now += 1000u;
+    s.accel.health.observe(true, now);
+    TEST_ASSERT_EQUAL_INT(1, f.update());
+    s.accel.health.markFusion(now);
+    if (i == 0) TEST_ASSERT_FALSE(m.attitudeReady(now));
+  }
+  TEST_ASSERT_TRUE(m.attitudeReady(now));
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.f, s.accel.world.z);
+  TEST_ASSERT_EQUAL_INT(0, f.update());
+  s.attitude.rate.z = 1.f;
+  s.accel.adc.store({0.f, 0.f, 2.f * ACCEL_G});
+  now += 3000;
+  s.accel.health.observe(true, now);
+  TEST_ASSERT_EQUAL_INT(1, f.update());
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.003f, s.attitude.euler.z);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, ACCEL_G, s.accel.world.z);
+  s.accel.health.markFusion(now);
+  s.attitude.rate.x = std::numeric_limits<float>::quiet_NaN();
+  s.accel.health.observe(true, now + 1000);
+  TEST_ASSERT_EQUAL_INT(0, f.update());
+  TEST_ASSERT_TRUE(std::isfinite(s.attitude.euler.x));
+}
+
+void test_angle_calibration_preserves_bias_on_motion()
+{
+  Model m;
+  prepareAngle(m);
+  Sensor::AccelSensor sensor(m);
+  auto& s = m.state.accel;
+  s.scale = ACCEL_G / 2048.f;
+  s.bias.x = 0.123f;
+  s.biasAlpha = 0.005f;
+  s.raw = VectorInt16{2048, 0, 0};
+  s.calibrationState = CALIBRATION_START;
+  sensor.reload(MODEL_CHANGE_ACCEL);
+  sensor.reload(MODEL_CHANGE_FILTER);
+  for (int i = 0; i < 2100; ++i) TEST_ASSERT_EQUAL_INT(1, sensor.filter());
+  TEST_ASSERT_EQUAL_INT(CALIBRATION_UPDATE, s.calibrationState);
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.123f, s.bias.x);
+  TEST_ASSERT_FALSE(s.health.aligned);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_angle_inclination_and_limits);
+  RUN_TEST(test_angle_diagonal_and_level_response);
+  RUN_TEST(test_angle_transition_and_fault);
+  RUN_TEST(test_angle_gravity_qualification);
+  RUN_TEST(test_angle_fusion_pipeline);
+  RUN_TEST(test_angle_calibration_preserves_bias_on_motion);
   RUN_TEST(test_attitude_ready_fresh);
   RUN_TEST(test_attitude_rejects_missing_accel);
   RUN_TEST(test_attitude_rejects_stale_accel);

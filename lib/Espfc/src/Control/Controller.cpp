@@ -11,6 +11,9 @@ Controller::Controller(Model& model): _model(model), _rates{} {}
 
 int Controller::begin()
 {
+  _lastAngle = false;
+  _wasArmed = false;
+  _blend = 1.f;
   reload(MODEL_CHANGE_RATES);
   reload(MODEL_CHANGE_FILTER);
   reload(MODEL_CHANGE_PID);
@@ -38,6 +41,16 @@ int Controller::reload(ModelChangeEvent event)
 
 int FAST_CODE_ATTR Controller::update()
 {
+  const bool angle = _model.isModeActive(MODE_ANGLE);
+  if ((angle || _model.isModeActive(MODE_ALTHOLD)) &&
+      (_model.state.accel.health.blocked || !_model.attitudeReady(micros()) ||
+       (angle && !_model.levelConfigValid())))
+  {
+    if (_model.isModeActive(MODE_ARMED)) _model.state.accel.health.blocked = true;
+    _model.clearMode(MODE_ANGLE);
+    _model.clearMode(MODE_ALTHOLD);
+  }
+
   uint32_t startTime = 0;
   if (_model.config.debug.mode == DEBUG_PIDLOOP)
   {
@@ -179,21 +192,52 @@ void Controller::innerLoopRobot()
 
 void FAST_CODE_ATTR Controller::outerLoop()
 {
-  // Roll/Pitch rates control
-  if (_model.isModeActive(MODE_ANGLE))
+  const bool angle = _model.isModeActive(MODE_ANGLE);
+  const bool armed = _model.isModeActive(MODE_ARMED);
+  const bool edge = angle != _lastAngle;
+  auto& state = _model.state;
+  if (edge || armed != _wasArmed)
   {
-    for (size_t i = 0; i < AXIS_COUNT_RP; i++)
+    for (size_t i = 0; i < AXIS_COUNT_RP; ++i)
     {
-      const float angleSetpoint = Utils::toRad(_model.config.level.angleLimit) * _model.state.input.ch[i];
-      _model.state.setpoint.rate[i] = _model.state.outerPid[i].update(angleSetpoint, _model.state.attitude.euler[i]);
+      auto& pid = state.outerPid[i];
+      pid.resetIterm();
+      pid.resetHistory();
+      pid.ptermFilter.reset();
+      pid.itermRelaxFilter.reset();
+      state.innerPid[i].ftermFilter.reset();
+      _fromRate[i] = state.setpoint.rate[i];
     }
+    _blend = edge && armed && _wasArmed ? 0.f : 1.f;
   }
-  else
+  _lastAngle = angle;
+  _wasArmed = armed;
+  if (!armed || _model.isModeActive(MODE_FAILSAFE) || state.input.rxLoss || state.input.rxFailSafe ||
+      state.failsafe.phase != FC_FAILSAFE_IDLE)
   {
-    for (size_t i = 0; i < AXIS_COUNT_RP; i++)
+    _blend = 1.f;
+  }
+
+  float stick[AXIS_COUNT_RP] = {state.input.ch[AXIS_ROLL], state.input.ch[AXIS_PITCH]};
+  if (angle)
+  {
+    const float length2 = stick[0] * stick[0] + stick[1] * stick[1];
+    const float scale = Utils::toRad(_model.config.level.angleLimit) /
+                        (length2 > 1.f ? std::sqrt(length2) : 1.f);
+    for (auto& value : stick) value *= scale;
+  }
+  for (size_t i = 0; i < AXIS_COUNT_RP; ++i)
+  {
+    state.setpoint.angle.set(i, angle ? stick[i] : 0.f);
+    float rate = angle ? state.outerPid[i].update(stick[i], state.attitude.euler[i])
+                       : calculateSetpointRate(i, stick[i]);
+    if (_blend < 1.f) rate = _fromRate[i] + _blend * (rate - _fromRate[i]);
+    if (angle)
     {
-      _model.state.setpoint.rate[i] = calculateSetpointRate(i, _model.state.input.ch[i]);
+      const float limit = Utils::toRad(_model.config.level.rateLimit);
+      rate = std::clamp(rate, -limit, limit);
     }
+    state.setpoint.rate[i] = rate;
   }
 
   // Yaw rates control
@@ -233,12 +277,17 @@ void FAST_CODE_ATTR Controller::innerLoop()
   {
     auto& pid = innerPid[i];
     const float fScale = pid.fScale; // disable f-term in angle mode
-    if (_model.isModeActive(MODE_ANGLE) && i < AXIS_COUNT_RP)
+    if ((_model.isModeActive(MODE_ANGLE) || _blend < 1.f) && i < AXIS_COUNT_RP)
     {
       pid.fScale = 0.f;
     }
     output.ch[i] = pid.update(setpoint.rate[i], _model.state.gyro.adc[i]) * tpaFactor;
     pid.fScale = fScale;
+  }
+
+  if (_blend < 1.f)
+  {
+    _blend = std::min(1.f, _blend + _model.state.loopTimer.intervalf / 0.10f);
   }
 
   // thrust control

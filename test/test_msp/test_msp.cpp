@@ -661,9 +661,36 @@ void test_telemetry_crsf_send_msp_oversized_response()
   TEST_ASSERT_EQUAL_size_t(4 * 64 + 17, serial.data.size()); // 4 full frames + last frame (15 + addr + len)
 }
 
+void test_msp_angle_limits_and_locks()
+{
+  Model model;
+  model.config.level.angleLimit = 55;
+  std::vector<uint8_t> payload(19, 0);
+  for (int value : {0, 90, 255})
+  {
+    payload[17] = value;
+    TEST_ASSERT_EQUAL_INT(-1, processMsp(model, MSP_SET_PID_ADVANCED, payload));
+    TEST_ASSERT_EQUAL_INT(55, model.config.level.angleLimit);
+  }
+  payload[17] = 45;
+  TEST_ASSERT_EQUAL_INT(1, processMsp(model, MSP_SET_PID_ADVANCED, payload));
+  TEST_ASSERT_EQUAL_INT(45, model.config.level.angleLimit);
+  model.updateModes(1u << MODE_ARMED);
+  payload[17] = 30;
+  TEST_ASSERT_EQUAL_INT(-1, processMsp(model, MSP_SET_PID_ADVANCED, payload));
+  TEST_ASSERT_EQUAL_INT(45, model.config.level.angleLimit);
+  TEST_ASSERT_EQUAL_INT(-1, processMsp(model, MSP_SET_ACC_TRIM, {10, 0, 0, 0}));
+  TEST_ASSERT_EQUAL_INT(0, model.config.accel.trim[0]);
+  model.clearMode(MODE_ARMED);
+  model.state.accel.calibrationState = CALIBRATION_UPDATE;
+  TEST_ASSERT_EQUAL_INT(-1, processMsp(model, MSP_SET_BOARD_ALIGNMENT_CONFIG, {1, 0, 0, 0, 0, 0}));
+  TEST_ASSERT_EQUAL_INT(0, model.config.boardAlignment[0]);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_msp_angle_limits_and_locks);
   RUN_TEST(test_msp_set_cf_serial_config_known_port);
   RUN_TEST(test_msp_set_cf_serial_config_unknown_port_is_skipped);
   RUN_TEST(test_msp_set_cf_serial_config_invalid_size);

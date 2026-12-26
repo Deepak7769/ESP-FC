@@ -30,6 +30,10 @@ private:
   Model& _model;
   Rates _rates;
   Utils::Filter _speedFilter;
+  bool _lastAngle = false;
+  bool _wasArmed = false;
+  float _blend = 1.f;
+  float _fromRate[AXIS_COUNT_RP]{};
 };
 
 } // namespace Espfc::Control
