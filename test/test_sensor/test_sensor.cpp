@@ -270,6 +270,74 @@ void test_voltage_sensor_adc_change_mixed()
   TEST_ASSERT_EQUAL_FLOAT(0.0f, model.state.battery.current);
 }
 
+void test_baro_pressure_filter_monotonic_step()
+{
+  Model model;
+  FakeBaro baro;
+  Sensor::BaroSensor sensor(model);
+
+  setUpBaro(model, baro, sensor);
+
+  baro.pressure = 100000.f;
+
+  sensor.read();
+  baroRun(sensor, 160);
+
+  float previous = model.state.baro.pressure;
+
+  baro.pressure = 99900.f;
+
+  for (int i = 0; i < 30; ++i)
+  {
+    baroRun(sensor, 1);
+
+    const float current = model.state.baro.pressure;
+
+    TEST_ASSERT_TRUE(std::isfinite(current));
+    TEST_ASSERT_TRUE(current <= previous + 0.01f);
+    TEST_ASSERT_TRUE(current >= 99900.f - 0.01f);
+
+    previous = current;
+  }
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.1f, 99900.f, model.state.baro.pressure);
+}
+
+void test_baro_pressure_filter_reverse_step()
+{
+  Model model;
+  FakeBaro baro;
+  Sensor::BaroSensor sensor(model);
+
+  setUpBaro(model, baro, sensor);
+
+  baro.pressure = 100000.f;
+
+  sensor.read();
+  baroRun(sensor, 160);
+
+  float previous = model.state.baro.pressure;
+
+  baro.pressure = 100100.f;
+
+  for (int i = 0; i < 30; ++i)
+  {
+    baroRun(sensor, 1);
+
+    const float current = model.state.baro.pressure;
+
+    TEST_ASSERT_TRUE(std::isfinite(current));
+    TEST_ASSERT_TRUE(current >= previous - 0.01f);
+    TEST_ASSERT_TRUE(current <= 100100.f + 0.01f);
+
+    previous = current;
+  }
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.1f, 100100.f, model.state.baro.pressure);
+}
+
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
@@ -277,6 +345,8 @@ int main(int argc, char** argv)
   RUN_TEST(test_baro_sensor_filter_stops_during_dropout);
   RUN_TEST(test_baro_sensor_nan_before_first_valid_sample_is_ignored);
   RUN_TEST(test_baro_sensor_dropout_resets_vario);
+  RUN_TEST(test_baro_pressure_filter_monotonic_step);
+  RUN_TEST(test_baro_pressure_filter_reverse_step);
   RUN_TEST(test_voltage_sensor_adc_change_reset_disabled);
   RUN_TEST(test_voltage_sensor_adc_change_keep_enabled);
   RUN_TEST(test_voltage_sensor_adc_change_mixed);

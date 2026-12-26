@@ -218,28 +218,32 @@ bool BaroSensor::readPressure()
     return false;
   }
 
-  baro.pressureRaw = press;
-
-  // Filter the difference from the first pressure
-  // to avoid a zero-pressure startup transient.
   if (!_hasPressure)
   {
-    baro.pressure = press;
-    _hasPressure = true;
+    _pressureReference = press;
     _pressureFilter.reset();
+
+    baro.pressureRaw = press;
+    baro.pressure = press;
+
+    _hasPressure = true;
+
     return true;
   }
 
-  const float correction =
-    _pressureFilter.update(press - baro.pressure);
+  const float offset = press - _pressureReference;
 
-  const float filtered = baro.pressure + correction;
+  const float filtered =
+    _pressureReference + _pressureFilter.update(offset);
 
   if (!Utils::AltitudeHealth::validPressure(filtered))
   {
+    _pressureFilter.reset();
+    _hasPressure = false;
     return false;
   }
 
+  baro.pressureRaw = press;
   baro.pressure = filtered;
 
   return true;

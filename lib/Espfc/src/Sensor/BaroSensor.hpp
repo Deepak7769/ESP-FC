@@ -41,6 +41,7 @@ private:
   float _biasAlpha = 0.f;
 
   uint32_t _lastPressure = 0;
+  float _pressureReference = 0.f;
 
   bool _first = true;
   bool _hasTemperature = false;

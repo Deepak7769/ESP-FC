@@ -167,21 +167,93 @@ void Actuator::updateModeMask()
   }
 
   _model.updateSwitchActive(newMask);
+
   const bool altitudeRequested =
     _model.isSwitchActive(MODE_ALTHOLD);
 
   auto& altitudeHealth =
     _model.state.altitude.health;
 
-  if (!altitudeRequested)
+  const auto& altitudeInput = _model.state.input;
+
+  const bool altitudeInputHealthy =
+    altitudeInput.frameCount >= 5 &&
+    altitudeInput.channelsValid &&
+    !altitudeInput.rxLoss &&
+    !altitudeInput.rxFailSafe &&
+    micros() - altitudeInput.signalTime < 200000u &&
+    _model.state.failsafe.phase == FC_FAILSAFE_IDLE &&
+    !_model.isSwitchActive(MODE_FAILSAFE);
+
+  bool altitudeSwitchReleased = false;
+
+  if (!altitudeRequested && altitudeInputHealthy)
+  {
+    bool configured = false;
+    bool released = true;
+
+    for (size_t i = 0; i < ACTUATOR_CONDITIONS; ++i)
+    {
+      const auto& condition = _model.config.conditions[i];
+
+      if (condition.id != MODE_ALTHOLD ||
+          condition.min >= condition.max)
+      {
+        continue;
+      }
+
+      configured = true;
+
+      const size_t ch = condition.ch;
+
+      if (ch < AXIS_AUX_1 ||
+          ch >= altitudeInput.channelCount ||
+          ch >= INPUT_CHANNELS)
+      {
+        released = false;
+        break;
+      }
+
+      const auto& channel =
+        _model.config.input.channel[ch];
+
+      if (channel.min >= channel.max)
+      {
+        released = false;
+        break;
+      }
+
+      const int32_t raw =
+        static_cast<int32_t>(altitudeInput.raw[ch]) -
+        (static_cast<int32_t>(_model.config.input.midRc) - 1500);
+
+      const int32_t value = Utils::mapi(
+        raw, channel.min, channel.max, 1000, 2000);
+
+      if (value < _model.config.input.minRc ||
+          value > _model.config.input.maxRc ||
+          (value > condition.min && value < condition.max))
+      {
+        released = false;
+        break;
+      }
+    }
+
+    altitudeSwitchReleased = configured && released;
+  }
+
+  if (altitudeRequested &&
+      !_model.isModeActive(MODE_ARMED))
+  {
+    altitudeHealth.blocked = true;
+  }
+  else if (altitudeSwitchReleased)
   {
     altitudeHealth.blocked = false;
   }
 
   _model.setArmingDisabled(
-    ARMING_DISABLED_ALTHOLD,
-    altitudeRequested &&
-    !_model.isModeActive(MODE_ARMED));
+    ARMING_DISABLED_ALTHOLD, false);
 
   auto& accelHealth = _model.state.accel.health;
 
