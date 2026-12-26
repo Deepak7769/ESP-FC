@@ -641,6 +641,7 @@ const Cli::Param* Cli::initialize(ModelConfig& c)
       Param("pid_level_lpf_type", &c.level.ptermFilter.type, filterTypeChoices),
       Param("pid_level_lpf_freq", &c.level.ptermFilter.freq),
 
+      Param("pid_althold_pos_p", &c.pid[FC_PID_ALT].P),
       Param("pid_althold_vel_p", &c.pid[FC_PID_VEL].P),
       Param("pid_althold_vel_i", &c.pid[FC_PID_VEL].I),
       Param("pid_althold_vel_d", &c.pid[FC_PID_VEL].D),

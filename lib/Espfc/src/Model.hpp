@@ -66,8 +66,17 @@ public:
   void disarm(DisarmReason r)
   {
     state.mode.disarmReason = r;
+
     clearMode(MODE_ARMED);
     clearMode(MODE_AIRMODE);
+    clearMode(MODE_ALTHOLD);
+
+    state.altitude.command.reset();
+    state.altitude.blend = 0.f;
+    state.altitude.entryThrust = 0.f;
+
+    state.altitude.health.blocked =
+      isSwitchActive(MODE_ALTHOLD);
   }
 
   bool isFeatureActive(Feature feature) const
@@ -152,6 +161,61 @@ public:
   bool baroActive() const
   {
     return state.baro.present && config.baro.dev != BARO_NONE;
+  }
+  bool altitudeReady(uint32_t now) const
+  {
+    const auto& altitude = state.altitude;
+    const auto& baro = state.baro;
+    const auto& input = state.input;
+
+    if (!baroActive() ||
+        !baro.dev ||
+        baro.rate <= 0 ||
+        baro.altitudeBiasSamples != 0 ||
+        !altitude.health.readyAt(now))
+    {
+      return false;
+    }
+
+    if (!attitudeReady(now) ||
+        state.accel.health.blocked ||
+        !levelConfigValid())
+    {
+      return false;
+    }
+
+    if (!std::isfinite(altitude.height) ||
+        !std::isfinite(altitude.vario) ||
+        !std::isfinite(baro.altitudeGround) ||
+        !Utils::AltitudeHealth::validPressure(
+          baro.pressureRaw))
+    {
+      return false;
+    }
+
+    if (input.rxLoss ||
+        input.rxFailSafe ||
+        !input.channelsValid ||
+        input.armReleaseRequired ||
+        now - input.signalTime >= 200000u ||
+        state.failsafe.phase != FC_FAILSAFE_IDLE ||
+        isModeActive(MODE_FAILSAFE) ||
+        isSwitchActive(MODE_FAILSAFE))
+    {
+      return false;
+    }
+
+    if (!std::isfinite(input.ch[AXIS_THRUST]) ||
+        isThrottleLow() ||
+        config.pid[FC_PID_ALT].P == 0 ||
+        config.pid[FC_PID_VEL].P == 0 ||
+        config.pid[FC_PID_VEL].I == 0 ||
+        !state.innerPid[AXIS_THRUST].valid())
+    {
+      return false;
+    }
+
+    return true;
   }
 
   bool calibrationActive() const

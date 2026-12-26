@@ -22,6 +22,16 @@ int Controller::begin()
 
 int Controller::reload(ModelChangeEvent event)
 {
+  if ((event == MODEL_CHANGE_PID ||
+       event == MODEL_CHANGE_FILTER) &&
+      _model.isModeActive(MODE_ALTHOLD))
+  {
+    _model.state.altitude.health.blocked = true;
+    _model.state.altitude.command.reset();
+    _model.state.altitude.blend = 0.f;
+
+    _model.clearMode(MODE_ALTHOLD);
+  }
   switch (event)
   {
     case MODEL_CHANGE_RATES:
@@ -41,6 +51,25 @@ int Controller::reload(ModelChangeEvent event)
 
 int FAST_CODE_ATTR Controller::update()
 {
+  auto& altitudeState = _model.state.altitude;
+
+  if (_model.isModeActive(MODE_ALTHOLD))
+  {
+    const bool healthy =
+      _model.isModeActive(MODE_ARMED) &&
+      _model.isModeActive(MODE_ANGLE) &&
+      !altitudeState.health.blocked &&
+      _model.altitudeReady(micros());
+
+    if (!healthy)
+    {
+      altitudeState.health.blocked = true;
+      altitudeState.command.reset();
+      altitudeState.blend = 0.f;
+
+      _model.clearMode(MODE_ALTHOLD);
+    }
+  }
   const bool angle = _model.isModeActive(MODE_ANGLE);
   if ((angle || _model.isModeActive(MODE_ALTHOLD)) &&
       (_model.state.accel.health.blocked || !_model.attitudeReady(micros()) ||
@@ -49,6 +78,11 @@ int FAST_CODE_ATTR Controller::update()
     if (_model.isModeActive(MODE_ARMED)) _model.state.accel.health.blocked = true;
     _model.clearMode(MODE_ANGLE);
     _model.clearMode(MODE_ALTHOLD);
+  }
+  if (!_model.isModeActive(MODE_ALTHOLD))
+  {
+    altitudeState.command.reset();
+    altitudeState.blend = 0.f;
   }
 
   uint32_t startTime = 0;
@@ -243,14 +277,18 @@ void FAST_CODE_ATTR Controller::outerLoop()
   // Yaw rates control
   _model.state.setpoint.rate[AXIS_YAW] = calculateSetpointRate(AXIS_YAW, _model.state.input.ch[AXIS_YAW]);
 
-  // thrust control
   if (_model.isModeActive(MODE_ALTHOLD))
   {
-    _model.state.setpoint.rate[AXIS_THRUST] = calcualteAltHoldSetpoint();
+    state.setpoint.rate[AXIS_THRUST] =
+      calculateAltHoldSetpoint();
   }
   else
   {
-    _model.state.setpoint.rate[AXIS_THRUST] = _model.state.input.ch[AXIS_THRUST];
+    state.altitude.command.reset();
+    state.altitude.blend = 0.f;
+
+    state.setpoint.rate[AXIS_THRUST] =
+      state.input.ch[AXIS_THRUST];
   }
 
   // debug
@@ -268,7 +306,7 @@ void FAST_CODE_ATTR Controller::innerLoop()
   // Roll/Pitch/Yaw rates control
   const float tpaFactor = getTpaFactor();
   const auto& setpoint = _model.state.setpoint;
-  const auto& altitude = _model.state.altitude;
+  auto& altitude = _model.state.altitude;
 
   auto& innerPid = _model.state.innerPid;
   auto& output = _model.state.output;
@@ -290,17 +328,68 @@ void FAST_CODE_ATTR Controller::innerLoop()
     _blend = std::min(1.f, _blend + _model.state.loopTimer.intervalf / 0.10f);
   }
 
-  // thrust control
+  auto& thrustPid = innerPid[AXIS_THRUST];
+
   if (_model.isModeActive(MODE_ALTHOLD))
   {
-    output.ch[AXIS_THRUST] = innerPid[AXIS_THRUST].update(setpoint.rate[AXIS_THRUST], altitude.vario);
+    const float desiredVelocity =
+      setpoint.rate[AXIS_THRUST];
+
+    const float velocityError =
+      desiredVelocity - altitude.vario;
+
+    const bool highSaturation =
+      output.saturated && velocityError > 0.f;
+
+    const bool lowSaturation =
+      output.ch[AXIS_THRUST] <= -0.98f &&
+      velocityError < 0.f;
+
+    thrustPid.outputSaturated =
+      highSaturation || lowSaturation;
+
+    const float controlled = thrustPid.update(
+      desiredVelocity, altitude.vario);
+
+    if (!thrustPid.valid() ||
+        !std::isfinite(controlled))
+    {
+      altitude.health.blocked = true;
+      altitude.command.reset();
+      altitude.blend = 0.f;
+
+      _model.clearMode(MODE_ALTHOLD);
+
+      output.ch[AXIS_THRUST] =
+        _model.state.input.ch[AXIS_THRUST];
+    }
+    else
+    {
+      const float applied =
+        altitude.entryThrust +
+        altitude.blend *
+        (controlled - altitude.entryThrust);
+
+      output.ch[AXIS_THRUST] =
+        std::clamp(applied, -1.f, 1.f);
+
+      const float dt =
+        _model.state.loopTimer.intervalf;
+
+      if (std::isfinite(dt) && dt > 0.f)
+      {
+        altitude.blend = std::min(
+          1.f, altitude.blend + dt / 0.25f);
+      }
+    }
   }
   else
   {
-    innerPid[AXIS_THRUST].update(0, altitude.vario);
-    // follow iTerm from rc input for smooth mid-air transition
-    innerPid[AXIS_THRUST].iTerm = _model.state.input.ch[AXIS_THRUST];
-    output.ch[AXIS_THRUST] = setpoint.rate[AXIS_THRUST];
+    thrustPid.outputSaturated = false;
+    altitude.blend = 0.f;
+
+    output.ch[AXIS_THRUST] =
+      setpoint.rate[AXIS_THRUST];
   }
 
   if (_model.config.debug.mode == DEBUG_STACK)
@@ -325,15 +414,36 @@ void FAST_CODE_ATTR Controller::innerLoop()
   }
 }
 
-float Controller::calcualteAltHoldSetpoint() const
+float Controller::calculateAltHoldSetpoint()
 {
-  float thrust = _model.state.input.ch[AXIS_THRUST];
+  auto& state = _model.state;
+  auto& altitude = state.altitude;
+  auto& pid = state.innerPid[AXIS_THRUST];
 
-  // if(_model.isThrottleLow()) thrust = 0.0f; // stick below min check, no command
+  const float stick = state.input.ch[AXIS_THRUST];
 
-  thrust = Utils::deadband(thrust, 0.1f); // +/- 12.5% deadband
+  if (!altitude.command.active)
+  {
+    altitude.entryThrust =
+      std::clamp(stick, -1.f, 1.f);
 
-  return Utils::map3(thrust, -1.f, 0.f, 1.f, -2.0f, 0.f, 4.f); // climb rate 5ms, descend rate 2 m/s
+    altitude.blend = 0.f;
+
+    pid.resetHistory();
+    pid.ptermFilter.reset();
+
+    pid.iTerm = std::clamp(
+      altitude.entryThrust,
+      pid.iLimitLow,
+      pid.iLimitHigh);
+  }
+
+  const float gain = std::clamp(
+    _model.config.pid[FC_PID_ALT].P * 0.01f,
+    0.01f, 2.f);
+
+  return altitude.command.update(
+    stick, altitude.height, gain);
 }
 
 float Controller::getTpaFactor() const
@@ -437,9 +547,19 @@ void Controller::reloadPid()
   pid.Ki = (float)pc.I * VEL_ITERM_SCALE;
   pid.Kd = (float)pc.D * VEL_DTERM_SCALE;
   pid.Kf = (float)pc.F * VEL_FTERM_SCALE;
-  pid.iLimitLow = -1.0f + 2.0f * (itermCenter - itermRange);
-  pid.iLimitHigh = -1.0f + 2.0f * (itermCenter + itermRange);
-  pid.iReset = pid.iLimitLow;
+  pid.iLimitLow = std::clamp(
+    -1.f + 2.f * (itermCenter - itermRange),
+    -1.f, 1.f);
+
+  pid.iLimitHigh = std::clamp(
+    -1.f + 2.f * (itermCenter + itermRange),
+    -1.f, 1.f);
+
+  pid.iReset = std::clamp(
+    0.f, pid.iLimitLow, pid.iLimitHigh);
+
+  pid.oLimitLow = -1.f;
+  pid.oLimitHigh = 1.f;
   pid.rate = _model.state.loopTimer.rate;
   pid.begin();
 }

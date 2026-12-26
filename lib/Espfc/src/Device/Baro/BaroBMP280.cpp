@@ -1,5 +1,6 @@
 #include "BaroBMP280.hpp"
 #include "Hal/Time.hpp"
+#include <cmath>
 
 namespace Espfc::Device::Baro {
 
@@ -45,16 +46,38 @@ int BaroBMP280::begin(Hal::BusDevice* bus, uint8_t addr)
 
   if (!testConnection()) return 0;
 
-  _bus->read(_addr, BMP280_CALIB_REG, sizeof(CalibrationData), (uint8_t*)&_cal); // read callibration
+  if (_bus->read(_addr, BMP280_CALIB_REG,
+                 sizeof(CalibrationData),
+                 reinterpret_cast<uint8_t*>(&_cal)) !=
+      static_cast<int>(sizeof(CalibrationData)))
+  {
+    return 0;
+  }
 
-  writeReg(BMP280_RESET_REG, BMP280_RESET_VAL); // device reset
+  if (_cal.dig_P1 == 0 || _cal.dig_P1 == 0xffff)
+  {
+    return 0;
+  }
+
+  if (!writeReg(BMP280_RESET_REG, BMP280_RESET_VAL))
+  {
+    return 0;
+  }
+
   delay(2);
 
-  writeReg(BMP280_CONFIG_REG, BMP280_FILTER_X4 << 2); // set minimal standby and IIR filter X2
-  // writeReg(BMP280_CONFIG_REG, 0); // set minimal standby and IIR filter off
+  if (!writeReg(BMP280_CONFIG_REG, BMP280_FILTER_X4 << 2))
+  {
+    return 0;
+  }
 
-  writeReg(BMP280_CONTROL_REG,
-           BMP280_SAMPLING_X2 << 5 | BMP280_SAMPLING_X8 << 2 | BMP280_MODE_NORMAL); // set sampling mode
+  if (!writeReg(BMP280_CONTROL_REG,
+                BMP280_SAMPLING_X2 << 5 |
+                BMP280_SAMPLING_X8 << 2 |
+                BMP280_MODE_NORMAL))
+  {
+    return 0;
+  }
 
   delay(20);
 
@@ -74,7 +97,7 @@ float BaroBMP280::readTemperature()
 
 float BaroBMP280::readPressure()
 {
-  readMesurment();
+  if (!readMesurment()) return NAN;
 
   int32_t adc_T = _raw_temp;
   adc_T >>= 4;
@@ -98,7 +121,7 @@ float BaroBMP280::readPressure()
 
   if (var1 == 0)
   {
-    return 0; // avoid exception caused by division by zero
+    return NAN;
   }
   int64_t p = 1048576 - adc_P;
   p = (((p << 31) - var2) * 3125) / var1;
@@ -139,13 +162,34 @@ bool BaroBMP280::testConnection()
   return true;
 }
 
-void BaroBMP280::readMesurment()
+bool BaroBMP280::readMesurment()
 {
   uint8_t buffer[6] = {};
-  if (_bus->readFast(_addr, BMP280_PRESSURE_REG, 6, buffer) != 6) return;
 
-  _raw_pressure = buffer[2] | (buffer[1] << 8) | (buffer[0] << 16);
-  _raw_temp = buffer[5] | (buffer[4] << 8) | (buffer[3] << 16);
+  if (_bus->readFast(
+        _addr, BMP280_PRESSURE_REG, 6, buffer) != 6)
+  {
+    return false;
+  }
+
+  const int32_t pressure =
+    buffer[2] | (buffer[1] << 8) | (buffer[0] << 16);
+
+  const int32_t temperature =
+    buffer[5] | (buffer[4] << 8) | (buffer[3] << 16);
+
+  if ((pressure >> 4) == 0x80000 ||
+      (temperature >> 4) == 0x80000 ||
+      pressure == 0 ||
+      pressure == 0xffffff)
+  {
+    return false;
+  }
+
+  _raw_pressure = pressure;
+  _raw_temp = temperature;
+
+  return true;
 }
 
 int8_t BaroBMP280::writeReg(uint8_t reg, uint8_t val)

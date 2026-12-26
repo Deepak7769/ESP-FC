@@ -1,6 +1,7 @@
 #include "Control/Pid.hpp"
 #include "Control/Fusion.hpp"
 #include "Sensor/AccelSensor.hpp"
+#include "Utils/AltitudeHold.hpp"
 #include <cmath>
 #include <limits>
 #include "Control/Actuator.hpp"
@@ -1553,9 +1554,310 @@ void test_angle_calibration_preserves_bias_on_motion()
   TEST_ASSERT_FALSE(s.health.aligned);
 }
 
+static void test_altitude_pressure_limits()
+{
+  using Health = Espfc::Utils::AltitudeHealth;
+
+  TEST_ASSERT_TRUE(Health::validPressure(101325.f));
+  TEST_ASSERT_TRUE(Health::validPressure(30000.f));
+  TEST_ASSERT_TRUE(Health::validPressure(110000.f));
+
+  TEST_ASSERT_FALSE(Health::validPressure(0.f));
+  TEST_ASSERT_FALSE(Health::validPressure(-1.f));
+  TEST_ASSERT_FALSE(Health::validPressure(120000.f));
+  TEST_ASSERT_FALSE(Health::validPressure(NAN));
+  TEST_ASSERT_FALSE(Health::validPressure(INFINITY));
+}
+
+static void test_altitude_temperature_limits()
+{
+  using Health = Espfc::Utils::AltitudeHealth;
+
+  TEST_ASSERT_TRUE(Health::validTemperature(25.f));
+  TEST_ASSERT_TRUE(Health::validTemperature(-40.f));
+  TEST_ASSERT_TRUE(Health::validTemperature(85.f));
+
+  TEST_ASSERT_FALSE(Health::validTemperature(-50.f));
+  TEST_ASSERT_FALSE(Health::validTemperature(100.f));
+  TEST_ASSERT_FALSE(Health::validTemperature(NAN));
+}
+
+static void test_altitude_requires_good_samples()
+{
+  Espfc::Utils::AltitudeHealth health;
+
+  for (uint32_t i = 1; i < 5; ++i)
+  {
+    health.acceptBaro(i * 20000u);
+
+    TEST_ASSERT_FALSE(
+      health.baroFresh(i * 20000u));
+  }
+
+  health.acceptBaro(100000u);
+
+  TEST_ASSERT_TRUE(health.baroFresh(100000u));
+  TEST_ASSERT_FALSE(health.readyAt(100000u));
+
+  health.acceptEstimate(100000u);
+
+  TEST_ASSERT_TRUE(health.readyAt(100000u));
+}
+
+static void test_altitude_stale_baro()
+{
+  Espfc::Utils::AltitudeHealth health;
+
+  for (uint32_t i = 1; i <= 5; ++i)
+  {
+    health.acceptBaro(i * 20000u);
+  }
+
+  health.acceptEstimate(350000u);
+
+  TEST_ASSERT_TRUE(health.readyAt(350000u));
+  TEST_ASSERT_FALSE(health.readyAt(350001u));
+}
+
+static void test_altitude_stale_estimate()
+{
+  Espfc::Utils::AltitudeHealth health;
+
+  for (uint32_t i = 1; i <= 5; ++i)
+  {
+    health.acceptBaro(i * 20000u);
+  }
+
+  health.acceptEstimate(100000u);
+
+  TEST_ASSERT_TRUE(health.readyAt(200000u));
+  TEST_ASSERT_FALSE(health.readyAt(200001u));
+}
+
+static void test_altitude_invalidates_and_recovers()
+{
+  Espfc::Utils::AltitudeHealth health;
+
+  for (uint32_t i = 1; i <= 5; ++i)
+  {
+    health.acceptBaro(i * 20000u);
+  }
+
+  health.acceptEstimate(100000u);
+  health.blocked = true;
+  health.invalidate();
+
+  TEST_ASSERT_FALSE(health.readyAt(100000u));
+  TEST_ASSERT_EQUAL_UINT8(0, health.goodSamples);
+  TEST_ASSERT_EQUAL_UINT32(1, health.errors);
+
+  for (uint32_t i = 6; i <= 10; ++i)
+  {
+    health.acceptBaro(i * 20000u);
+  }
+
+  health.acceptEstimate(200000u);
+
+  TEST_ASSERT_TRUE(health.readyAt(200000u));
+  TEST_ASSERT_TRUE(health.blocked);
+}
+
+static void test_altitude_timer_wrap()
+{
+  Espfc::Utils::AltitudeHealth health;
+
+  const uint32_t start = UINT32_MAX - 100000u;
+
+  for (uint32_t i = 0; i < 5; ++i)
+  {
+    health.acceptBaro(start + i * 20000u);
+  }
+
+  health.acceptEstimate(start + 80000u);
+
+  TEST_ASSERT_TRUE(health.readyAt(10000u));
+  TEST_ASSERT_FALSE(health.readyAt(300000u));
+}
+
+static void test_altitude_capture()
+{
+  Espfc::Utils::AltitudeCommand command;
+
+  const float velocity =
+    command.update(0.f, 10.f, 0.8f);
+
+  TEST_ASSERT_TRUE(command.active);
+  TEST_ASSERT_FALSE(command.moving);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 10.f, command.target);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.f, velocity);
+}
+
+static void test_altitude_corrects_downward_drift()
+{
+  Espfc::Utils::AltitudeCommand command;
+
+  command.update(0.f, 10.f, 0.8f);
+
+  const float velocity =
+    command.update(0.f, 9.5f, 0.8f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.4f, velocity);
+}
+
+static void test_altitude_corrects_upward_drift()
+{
+  Espfc::Utils::AltitudeCommand command;
+
+  command.update(0.f, 10.f, 0.8f);
+
+  const float velocity =
+    command.update(0.f, 10.5f, 0.8f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, -0.4f, velocity);
+}
+
+static void test_altitude_deadband()
+{
+  using Command = Espfc::Utils::AltitudeCommand;
+
+  TEST_ASSERT_TRUE(Command::centered(0.f));
+  TEST_ASSERT_TRUE(Command::centered(0.1f));
+  TEST_ASSERT_TRUE(Command::centered(-0.1f));
+
+  TEST_ASSERT_FALSE(Command::centered(0.11f));
+  TEST_ASSERT_FALSE(Command::centered(-0.11f));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.f, Command::climbRate(0.05f));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.f, Command::climbRate(-0.05f));
+}
+
+static void test_altitude_climb_limits()
+{
+  using Command = Espfc::Utils::AltitudeCommand;
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 1.5f, Command::climbRate(1.f));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, -1.f, Command::climbRate(-1.f));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 1.5f, Command::climbRate(2.f));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, -1.f, Command::climbRate(-2.f));
+}
+
+static void test_altitude_recaptures_after_climb()
+{
+  Espfc::Utils::AltitudeCommand command;
+
+  command.update(0.f, 10.f, 0.8f);
+  command.update(0.7f, 11.f, 0.8f);
+  command.update(0.7f, 12.f, 0.8f);
+
+  const float stopped =
+    command.update(0.f, 12.2f, 0.8f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.f, stopped);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 12.2f, command.target);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.16f,
+    command.update(0.f, 12.f, 0.8f));
+}
+
+static void test_altitude_correction_limit()
+{
+  Espfc::Utils::AltitudeCommand command;
+
+  command.update(0.f, 10.f, 0.8f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 1.f,
+    command.update(0.f, 0.f, 0.8f));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, -1.f,
+    command.update(0.f, 20.f, 0.8f));
+}
+
+static void test_altitude_invalid_inputs()
+{
+  Espfc::Utils::AltitudeCommand command;
+
+  command.update(0.f, 10.f, 0.8f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.f,
+    command.update(NAN, 10.f, 0.8f));
+
+  TEST_ASSERT_FALSE(command.active);
+
+  command.update(0.f, 10.f, 0.8f);
+  command.update(0.f, INFINITY, 0.8f);
+
+  TEST_ASSERT_FALSE(command.active);
+
+  command.update(0.f, 10.f, 0.f);
+
+  TEST_ASSERT_FALSE(command.active);
+}
+
+static void test_altitude_reset()
+{
+  Espfc::Utils::AltitudeCommand command;
+
+  command.update(0.f, 10.f, 0.8f);
+  command.update(0.8f, 11.f, 0.8f);
+
+  command.reset();
+
+  TEST_ASSERT_FALSE(command.active);
+  TEST_ASSERT_FALSE(command.moving);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.f, command.target);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 0.f,
+    command.update(0.f, 3.f, 0.8f));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+    0.0001f, 3.f, command.target);
+}
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_altitude_pressure_limits);
+  RUN_TEST(test_altitude_temperature_limits);
+  RUN_TEST(test_altitude_requires_good_samples);
+  RUN_TEST(test_altitude_stale_baro);
+  RUN_TEST(test_altitude_stale_estimate);
+  RUN_TEST(test_altitude_invalidates_and_recovers);
+  RUN_TEST(test_altitude_timer_wrap);
+
+  RUN_TEST(test_altitude_capture);
+  RUN_TEST(test_altitude_corrects_downward_drift);
+  RUN_TEST(test_altitude_corrects_upward_drift);
+  RUN_TEST(test_altitude_deadband);
+  RUN_TEST(test_altitude_climb_limits);
+  RUN_TEST(test_altitude_recaptures_after_climb);
+  RUN_TEST(test_altitude_correction_limit);
+  RUN_TEST(test_altitude_invalid_inputs);
+  RUN_TEST(test_altitude_reset);
   RUN_TEST(test_angle_inclination_and_limits);
   RUN_TEST(test_angle_diagonal_and_level_response);
   RUN_TEST(test_angle_transition_and_fault);

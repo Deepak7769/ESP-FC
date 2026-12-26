@@ -866,7 +866,7 @@ struct AltHoldConfig
 {
   uint8_t itermCenter = 50;
   uint8_t itermRange = 50;
-  uint8_t baroTau = 20; // tau = time constant in seconds / 10
+  uint8_t baroTau = 20; // Time constant in tenths of a second
 };
 
 struct MixerConfiguration
@@ -993,7 +993,7 @@ public:
       [FC_PID_YAW]   = {.P = 45, .I = 80, .D = 0,  .F = 88}, // YAW
       [FC_PID_LEVEL] = {.P = 45, .I = 0,  .D = 0,  .F = 0},  // ANGLE/LEVEL
       [FC_PID_MAG]   = {.P = 0,  .I = 0,  .D = 0,  .F = 0},  // MAG
-      [FC_PID_ALT]   = {.P = 0,  .I = 0,  .D = 0,  .F = 0},  // ALTHOLD POS
+      [FC_PID_ALT] = {.P = 80, .I = 0, .D = 0, .F = 0},
       [FC_PID_VEL]   = {.P = 80, .I = 60, .D = 40, .F = 20}, // ALTHOLD VEL
       [FC_PID_POS]   = {.P = 0,  .I = 0,  .D = 0,  .F = 0},  // POSHOLD
       [FC_PID_POSR]  = {.P = 0,  .I = 0,  .D = 0,  .F = 0},  // POSHOLD_RATE

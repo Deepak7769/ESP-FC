@@ -30,10 +30,19 @@ int BaroBMP085::begin(Hal::BusDevice* bus, uint8_t addr)
 
   if (!testConnection()) return 0;
 
-  _bus->writeByte(_addr, BMP085_RESET_REG, 0xB6); // device reset
+  if (!_bus->writeByte(_addr, BMP085_RESET_REG, 0xB6))
+  {
+    return 0;
+  }
   delay(10);
 
-  _bus->read(_addr, BMP085_CALIB_REG, sizeof(CalibrationData), (uint8_t*)&_cal);
+  if (_bus->read(_addr, BMP085_CALIB_REG,
+                 sizeof(CalibrationData),
+                 reinterpret_cast<uint8_t*>(&_cal)) !=
+      static_cast<int>(sizeof(CalibrationData)))
+  {
+    return 0;
+  }
 
   return 1;
 }
@@ -46,7 +55,11 @@ BaroDeviceType BaroBMP085::getType() const
 float BaroBMP085::readTemperature()
 {
   uint8_t buffer[2];
-  _bus->read(_addr, BMP085_MEASUREMENT_REG, 2, buffer);
+  if (_bus->read(_addr, BMP085_MEASUREMENT_REG,
+                 2, buffer) != 2)
+  {
+    return NAN;
+  }
 
   // calbrate temp
   int32_t ut = ((uint16_t)buffer[0] << 8) + buffer[1];
@@ -63,7 +76,11 @@ float BaroBMP085::readTemperature()
 float BaroBMP085::readPressure()
 {
   uint8_t buffer[3];
-  _bus->read(_addr, BMP085_MEASUREMENT_REG, 3, buffer);
+  if (_bus->read(_addr, BMP085_MEASUREMENT_REG,
+                 3, buffer) != 3)
+  {
+    return NAN;
+  }
 
   uint32_t up = ((uint32_t)buffer[0] << 16) | ((uint32_t)buffer[1] << 8) | buffer[2];
 

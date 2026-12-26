@@ -6,6 +6,7 @@
 #include "Connect/Msp.hpp"
 #include "Connect/StatusLed.hpp"
 #include "Control/Pid.hpp"
+#include "Utils/AltitudeHold.hpp"
 #include "Hal/HwTimer.hpp"
 #include "ModelConfig.hpp"
 #include "Stream/ReadWritable.hpp"
@@ -351,8 +352,14 @@ struct ModeState
 
 struct AltitudeState
 {
-  float height;
-  float vario;
+  float height = 0.f;
+  float vario = 0.f;
+
+  Utils::AltitudeHealth health;
+  Utils::AltitudeCommand command;
+
+  float entryThrust = 0.f;
+  float blend = 0.f;
 };
 
 struct VtxState

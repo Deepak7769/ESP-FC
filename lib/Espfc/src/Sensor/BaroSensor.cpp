@@ -8,20 +8,63 @@ BaroSensor::BaroSensor(Model& model): _model(model), _baro(nullptr), _state(BARO
 
 int BaroSensor::begin()
 {
-  if (!_model.baroActive() || !_model.state.baro.dev) return 0;
+  auto& baro = _model.state.baro;
+  auto& altitude = _model.state.altitude;
 
-  _baro = _model.state.baro.dev;
+  altitude.health = {};
+  altitude.command.reset();
 
-  const int delay = _baro->getDelay(BARO_MODE_TEMP) + _baro->getDelay(BARO_MODE_PRESS);
-  const int toGyroRate = (delay / _model.state.gyro.timer.interval) + 1; // number of gyro readings per cycle
-  const int interval = _model.state.gyro.timer.interval * toGyroRate;
-  const int rate = 1000000 / interval;
-  _model.state.baro.rate = rate;
+  _baro = nullptr;
+  _first = true;
+  _hasTemperature = false;
+  _hasPressure = false;
+  _temperatureValid = false;
+  _lastPressure = 0;
+  _wait = 0;
+  _state = BARO_STATE_INIT;
 
-  const float dt = 1.0f / rate;
-  const float tau = 0.8f;
-  _biasAlpha = 1.0f - expf(-dt / tau);
-  _model.state.baro.altitudeBiasSamples = 3 * rate;
+  if (!_model.baroActive() || !baro.dev) return 0;
+
+  const uint32_t gyroInterval =
+    _model.state.gyro.timer.interval;
+
+  if (!gyroInterval) return 0;
+
+  _baro = baro.dev;
+
+  const int delay =
+    _baro->getDelay(BARO_MODE_TEMP) +
+    _baro->getDelay(BARO_MODE_PRESS);
+
+  if (delay <= 0)
+  {
+    _baro = nullptr;
+    return 0;
+  }
+
+  const uint32_t toGyroRate =
+    static_cast<uint32_t>(delay) / gyroInterval + 1u;
+
+  const uint32_t interval = gyroInterval * toGyroRate;
+
+  if (!interval || interval > 1000000u)
+  {
+    _baro = nullptr;
+    return 0;
+  }
+
+  const int rate = 1000000u / interval;
+
+  baro.rate = rate;
+  baro.altitudeBias = 0.f;
+  baro.altitudeGround = 0.f;
+  baro.altitudePrev = 0.f;
+  baro.vario = 0.f;
+
+  const float dt = 1.f / rate;
+
+  _biasAlpha = 1.f - expf(-dt / 0.8f);
+  baro.altitudeBiasSamples = 3 * rate;
 
   reload(MODEL_CHANGE_FILTER);
 
@@ -38,6 +81,15 @@ int BaroSensor::reload(ModelChangeEvent event)
   {
     case MODEL_CHANGE_FILTER: {
       const int rate = _model.state.baro.rate;
+      if (rate <= 0) return 0;
+
+      _model.state.altitude.health.invalidate();
+
+      _first = true;
+      _hasPressure = false;
+      _hasTemperature = false;
+      _temperatureValid = false;
+      _lastPressure = 0;
       const auto internalFilter = FILTER_PT1;
       const auto internalCutoff = std::max((rate + 2) / 4, 1);
       _temperatureFilter.begin(FilterConfig(internalFilter, internalCutoff), rate);
@@ -62,7 +114,11 @@ int BaroSensor::read()
 {
   if (!_baro || !_model.baroActive()) return 0;
 
-  if (_wait > micros()) return 0;
+  if (_state != BARO_STATE_INIT &&
+      static_cast<int32_t>(micros() - _wait) < 0)
+  {
+    return 0;
+  }
 
   Utils::Stats::Measure measure(_model.state.stats, COUNTER_BARO);
 
@@ -79,14 +135,29 @@ int BaroSensor::read()
       _wait = micros() + _baro->getDelay(BARO_MODE_TEMP);
       return 0;
     case BARO_STATE_TEMP_GET:
-      readTemperature();
+      _temperatureValid = readTemperature();
+
+      if (!_temperatureValid)
+      {
+        _model.state.altitude.health.invalidate();
+      }
       _baro->setMode(BARO_MODE_PRESS);
       _state = BARO_STATE_PRESS_GET;
       _wait = micros() + _baro->getDelay(BARO_MODE_PRESS);
       _counter = 1;
       return 1;
     case BARO_STATE_PRESS_GET:
-      if (readPressure()) updateAltitude();
+      if (_temperatureValid && readPressure())
+      {
+        updateAltitude();
+      }
+      else
+      {
+        _model.state.altitude.health.invalidate();
+        _first = true;
+      }
+
+      _temperatureValid = false;
       if (--_counter > 0)
       {
         _baro->setMode(BARO_MODE_PRESS);
@@ -112,66 +183,152 @@ int BaroSensor::read()
 bool BaroSensor::readTemperature()
 {
   auto& baro = _model.state.baro;
-  float temp = _baro->readTemperature();
-  if (std::isnan(temp))
+
+  const float temp = _baro->readTemperature();
+
+  if (!Utils::AltitudeHealth::validTemperature(temp))
   {
-    if (!_hasTemperature) return false;
-    temp = baro.temperatureRaw; // hold last valid sample
+    return false;
   }
-  else
-  {
-    _hasTemperature = true;
-    baro.temperatureRaw = temp;
-  }
-  baro.temperature = _temperatureFilter.update(temp);
-  return true;
+
+  baro.temperatureRaw = temp;
+
+  const float filtered = _temperatureFilter.update(temp);
+
+  baro.temperature = _hasTemperature ? filtered : temp;
+  _hasTemperature = true;
+
+  return std::isfinite(baro.temperature);
 }
 
 bool BaroSensor::readPressure()
 {
   auto& baro = _model.state.baro;
-  float press = _baro->readPressure();
-  if (std::isnan(press))
+
+  const float press = _baro->readPressure();
+
+  if (!Utils::AltitudeHealth::validPressure(press))
   {
-    if (!_hasPressure) return false;
-    press = baro.pressureRaw; // hold last valid sample
+    return false;
   }
-  else
+
+  if (_hasPressure &&
+      std::fabs(press - baro.pressureRaw) > 500.f)
   {
+    return false;
+  }
+
+  baro.pressureRaw = press;
+
+  // Filter the difference from the first pressure
+  // to avoid a zero-pressure startup transient.
+  if (!_hasPressure)
+  {
+    baro.pressure = press;
     _hasPressure = true;
-    baro.pressureRaw = press;
+    _pressureFilter.reset();
+    return true;
   }
-  baro.pressure = _pressureFilter.update(press);
+
+  const float correction =
+    _pressureFilter.update(press - baro.pressure);
+
+  const float filtered = baro.pressure + correction;
+
+  if (!Utils::AltitudeHealth::validPressure(filtered))
+  {
+    return false;
+  }
+
+  baro.pressure = filtered;
+
   return true;
 }
 
 void BaroSensor::updateAltitude()
 {
   auto& baro = _model.state.baro;
+  auto& health = _model.state.altitude.health;
 
-  baro.altitudeRaw = Utils::toAltitude(baro.pressure);
-  float altitude = baro.altitudeRaw;
+  const uint32_t now = micros();
+  const uint32_t elapsed = now - _lastPressure;
+
+  const float altitude = Utils::toAltitude(baro.pressure);
+
+  if (!std::isfinite(altitude))
+  {
+    health.invalidate();
+    _first = true;
+    return;
+  }
+
+  baro.altitudeRaw = altitude;
+  baro.altitude = altitude;
+
+  if (_first ||
+      elapsed == 0 ||
+      elapsed > Utils::AltitudeHealth::BARO_TIMEOUT_US)
+  {
+    baro.altitudePrev = altitude;
+    baro.vario = 0.f;
+    _varioFilter.reset();
+
+    if (baro.altitudeBiasSamples == 3 * baro.rate)
+    {
+      baro.altitudeBias = altitude;
+    }
+
+    _first = false;
+  }
+  else
+  {
+    const float dt = elapsed * 0.000001f;
+
+    const float velocity =
+      (altitude - baro.altitudePrev) / dt;
+
+    if (!std::isfinite(velocity))
+    {
+      health.invalidate();
+      _first = true;
+      return;
+    }
+
+    baro.vario = _varioFilter.update(velocity);
+  }
+
+  baro.altitudePrev = altitude;
+  _lastPressure = now;
 
   if (baro.altitudeBiasSamples > 0)
   {
-    baro.altitudeBiasSamples--;
-    baro.altitudeBias += (altitude - baro.altitudeBias) * _biasAlpha;
-  }
-  else if (baro.altitudeBiasSamples == 0)
-  {
-    _model.logger.info().log("BARO BIAS").logln(baro.altitudeBias);
-    baro.altitudeBiasSamples--;
+    if (_model.isModeActive(MODE_ARMED))
+    {
+      health.invalidate();
+      return;
+    }
+
+    baro.altitudeBias +=
+      (altitude - baro.altitudeBias) * _biasAlpha;
+
+    --baro.altitudeBiasSamples;
   }
 
   baro.altitudeGround = altitude - baro.altitudeBias;
-  baro.altitude = altitude;
-  if (_first)
+
+  if (!std::isfinite(baro.altitudeGround) ||
+      !std::isfinite(baro.vario))
   {
-    baro.altitudePrev = altitude;
-    _first = false;
+    health.invalidate();
+    _first = true;
+    return;
   }
-  baro.vario = _varioFilter.update((altitude - baro.altitudePrev) * baro.rate);
-  baro.altitudePrev = altitude;
+
+  if (baro.altitudeBiasSamples == 0)
+  {
+    health.acceptBaro(now);
+  }
+
 
   if (_model.config.debug.mode == DEBUG_BARO)
   {

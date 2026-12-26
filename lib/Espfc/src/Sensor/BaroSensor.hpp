@@ -38,10 +38,14 @@ private:
   Utils::Filter _varioFilter;
   uint32_t _wait;
   int32_t _counter;
-  float _biasAlpha;
-  bool _first{true};
-  bool _hasTemperature{false};
-  bool _hasPressure{false};
+  float _biasAlpha = 0.f;
+
+  uint32_t _lastPressure = 0;
+
+  bool _first = true;
+  bool _hasTemperature = false;
+  bool _hasPressure = false;
+  bool _temperatureValid = false;
 };
 
 } // namespace Espfc::Sensor

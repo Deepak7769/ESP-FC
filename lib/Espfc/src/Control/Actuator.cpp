@@ -167,6 +167,21 @@ void Actuator::updateModeMask()
   }
 
   _model.updateSwitchActive(newMask);
+  const bool altitudeRequested =
+    _model.isSwitchActive(MODE_ALTHOLD);
+
+  auto& altitudeHealth =
+    _model.state.altitude.health;
+
+  if (!altitudeRequested)
+  {
+    altitudeHealth.blocked = false;
+  }
+
+  _model.setArmingDisabled(
+    ARMING_DISABLED_ALTHOLD,
+    altitudeRequested &&
+    !_model.isModeActive(MODE_ARMED));
 
   auto& accelHealth = _model.state.accel.health;
 
@@ -199,6 +214,37 @@ void Actuator::updateModeMask()
       _model.setArmingDisabled(
           ARMING_DISABLED_ANGLE,
           true);
+    }
+  }
+  if (altitudeRequested)
+  {
+    const bool armed =
+      _model.isModeActive(MODE_ARMED) &&
+      (newMask & (1u << MODE_ARMED));
+
+    const bool angleRequested =
+      (newMask & angleMask) != 0;
+
+    const bool entering =
+      !_model.isModeActive(MODE_ALTHOLD);
+
+    const float stick =
+      _model.state.input.ch[AXIS_THRUST];
+
+    const bool entryAllowed =
+      !entering ||
+      Utils::AltitudeCommand::centered(stick);
+
+    const bool available =
+      armed &&
+      angleRequested &&
+      entryAllowed &&
+      _model.altitudeReady(micros());
+
+    if (!available || altitudeHealth.blocked)
+    {
+      newMask &= ~altitudeMask;
+      altitudeHealth.blocked = true;
     }
   }
 
@@ -320,9 +366,12 @@ bool Actuator::canActivateMode(FlightMode mode)
       return _model.state.mode.airmodeAllowed;
 
     case MODE_ALTHOLD:
-      return _model.state.baro.dev &&
-             !_model.state.accel.health.blocked &&
-             _model.attitudeReady(micros());
+      return _model.isModeActive(MODE_ARMED) &&
+             _model.isSwitchActive(MODE_ANGLE) &&
+             !_model.state.altitude.health.blocked &&
+             Utils::AltitudeCommand::centered(
+               _model.state.input.ch[AXIS_THRUST]) &&
+             _model.altitudeReady(micros());
     default:
       return true;
   }

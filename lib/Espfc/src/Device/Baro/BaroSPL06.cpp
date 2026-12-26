@@ -1,5 +1,6 @@
 #include "BaroSPL06.hpp"
 #include "Hal/Time.hpp"
+#include <cmath>
 
 namespace Espfc::Device::Baro {
 
@@ -79,14 +80,22 @@ int BaroSPL06::begin(Hal::BusDevice* bus, uint8_t addr)
 
   if (!testConnection()) return 0;
 
-  writeReg(SPL06_RESET_REG, SPL06_RESET_VAL); // device reset
+  if (!writeReg(SPL06_RESET_REG, SPL06_RESET_VAL))
+  {
+    return 0;
+  }
   delay(50);
 
   kt = 0;
 
   kp = 0;
 
-  _bus->read(_addr, SPL06_CALIB_REG, SPL06_CALIB_REG_COEF_LEN, buffer); // read callibration
+  if (_bus->read(_addr, SPL06_CALIB_REG,
+                 SPL06_CALIB_REG_COEF_LEN, buffer) !=
+      SPL06_CALIB_REG_COEF_LEN)
+  {
+    return 0;
+  }
 
   _cal.c0 = (int16_t)buffer[0] << 4 | buffer[1] >> 4;
   _cal.c0 = (_cal.c0 & 0x0800) ? (_cal.c0 | 0xF000) : _cal.c0;
@@ -107,13 +116,28 @@ int BaroSPL06::begin(Hal::BusDevice* bus, uint8_t addr)
   _cal.c30 = (int16_t)buffer[16] << 8 | buffer[17];
 
   kp = scaleFactor[SPL06_OVERSAMP_64];
-  writeReg(SPL06_PRESSURE_CFG_REG, SPL06_MWASURE_16 << 4 | SPL06_OVERSAMP_64);
+
+  if (!writeReg(SPL06_PRESSURE_CFG_REG,
+                SPL06_MWASURE_16 << 4 |
+                SPL06_OVERSAMP_64))
+  {
+    return 0;
+  }
 
   kt = scaleFactor[SPL06_OVERSAMP_64];
-  writeReg(SPL06_TEMPERATURE_CFG_REG, SPL06_MWASURE_16 << 4 | SPL06_OVERSAMP_64 | 0x80); // Using mems temperature
-  writeReg(SPL06_INT_FIFO_CFG_REG, 0x04 | 0x08);
 
-  writeReg(SPL06_MODE_CFG_REG, SPL06_MODE); // set sampling mode
+  if (!writeReg(SPL06_TEMPERATURE_CFG_REG,
+                SPL06_MWASURE_16 << 4 |
+                SPL06_OVERSAMP_64 | 0x80))
+  {
+    return 0;
+  }
+
+  if (!writeReg(SPL06_INT_FIFO_CFG_REG, 0x04 | 0x08) ||
+      !writeReg(SPL06_MODE_CFG_REG, SPL06_MODE))
+  {
+    return 0;
+  }
 
   delay(20);
 
@@ -142,7 +166,7 @@ float BaroSPL06::readPressure()
   float qua2, qua3;
   float fPCompensate;
 
-  readMesurment();
+  if (!readMesurment()) return NAN;
 
   fTsc = _raw_temp / (float)kt;
   fPsc = _raw_pressure / (float)kp;
@@ -182,16 +206,39 @@ bool BaroSPL06::testConnection()
   return true;
 }
 
-void BaroSPL06::readMesurment()
+bool BaroSPL06::readMesurment()
 {
   uint8_t buffer[6] = {};
-  if (_bus->readFast(_addr, SPL06_PRESSURE_REG, 6, buffer) != 6) return;
 
-  _raw_pressure = buffer[2] | (buffer[1] << 8) | (buffer[0] << 16);
-  _raw_pressure = (_raw_pressure & 0x800000) ? (0xFF000000 | _raw_pressure) : _raw_pressure;
+  if (_bus->readFast(
+        _addr, SPL06_PRESSURE_REG, 6, buffer) != 6)
+  {
+    return false;
+  }
 
-  _raw_temp = buffer[5] | (buffer[4] << 8) | (buffer[3] << 16);
-  _raw_temp = (_raw_temp & 0x800000) ? (0xFF000000 | _raw_temp) : _raw_temp;
+  const bool allZero =
+    !(buffer[0] | buffer[1] | buffer[2] |
+      buffer[3] | buffer[4] | buffer[5]);
+
+  const bool allOnes =
+    (buffer[0] & buffer[1] & buffer[2] &
+     buffer[3] & buffer[4] & buffer[5]) == 0xff;
+
+  if (allZero || allOnes) return false;
+
+  int32_t pressure =
+    buffer[2] | (buffer[1] << 8) | (buffer[0] << 16);
+
+  int32_t temperature =
+    buffer[5] | (buffer[4] << 8) | (buffer[3] << 16);
+
+  if (pressure & 0x800000) pressure -= 0x1000000;
+  if (temperature & 0x800000) temperature -= 0x1000000;
+
+  _raw_pressure = pressure;
+  _raw_temp = temperature;
+
+  return true;
 }
 
 int8_t BaroSPL06::writeReg(uint8_t reg, uint8_t val)
