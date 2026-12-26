@@ -8,38 +8,139 @@ permissions:
   contents: read
 
 jobs:
-  hitl:
+  native_hitl:
+    name: Native HITL and Python tests
     runs-on: ubuntu-26.04
+
     steps:
       - uses: actions/checkout@v6
+
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade platformio
+          python -m pip install -r F450_HITL/requirements.txt
+
+      - name: Run native HITL tests
+        run: platformio test -e native_hitl
+
+      - name: Check Python syntax
+        run: |
+          python -m compileall -q F450_HITL/controllers/f450_hitl
+
+      - name: Run Python regression tests
+        working-directory: F450_HITL/controllers/f450_hitl
+        run: python -m unittest discover -v -p "test_*.py"
+
+  build_hitl:
+    name: Build ${{ matrix.target }}
+    needs: native_hitl
+    runs-on: ubuntu-26.04
+
+    strategy:
+      fail-fast: false
+
+      matrix:
+        include:
+          - target: esp32_hitl
+            merge: true
+
+          - target: esp32s3_hitl
+            merge: true
+
+          - target: esp32c3_hitl
+            merge: true
+
+          - target: rp2040_hitl
+            merge: false
+
+          - target: rp2350_hitl
+            merge: false
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
       - name: Install PlatformIO
         run: python -m pip install --upgrade platformio
-      - name: Run native_hitl tests
-        run: platformio test -e native_hitl
-      - name: Build esp32_hitl
+
+      - name: Build HITL firmware
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
+          set -euo pipefail
+
           rev="${GITHUB_SHA:0:7}"
+
           export PLATFORMIO_BUILD_FLAGS="-DESPFC_REVISION=$rev -DESPFC_VERSION=0.0.0"
-          platformio run -e esp32_hitl
-          name="espfc_${rev}_esp32_hitl"
+
+          platformio run -e "$TARGET"
+
+          name="espfc_${rev}_${TARGET}"
+
           echo "build_name=$name" >> "$GITHUB_ENV"
-          for suffix in '' '_0x00'; do
-            src=".pio/build/esp32_hitl/firmware${suffix}.bin"
-            test -s "$src"
-            cp "$src" "${name}${suffix}.bin"
-          done
+
+          src=".pio/build/${TARGET}/firmware.bin"
+
+          test -s "$src"
+
+          cp "$src" "${name}.bin"
+
+      - name: Collect merged ESP firmware
+        if: matrix.merge
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+
+          src=".pio/build/${TARGET}/firmware_0x00.bin"
+
+          test -s "$src"
+
+          cp "$src" "${build_name}_0x00.bin"
+
+      - name: Collect RP UF2 when available
+        if: ${{ !matrix.merge }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+
+          src=".pio/build/${TARGET}/firmware.uf2"
+
+          if test -s "$src"; then
+            cp "$src" "${build_name}.uf2"
+            echo "has_uf2=true" >> "$GITHUB_ENV"
+          else
+            echo "has_uf2=false" >> "$GITHUB_ENV"
+            echo "::warning::UF2 output was not generated"
+          fi
+
       - name: Upload application firmware
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.build_name }}.bin
           path: ${{ env.build_name }}.bin
           if-no-files-found: error
-      - name: Upload merged firmware
+
+      - name: Upload merged ESP firmware
+        if: matrix.merge
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.build_name }}_0x00.bin
           path: ${{ env.build_name }}_0x00.bin
+          if-no-files-found: error
+
+      - name: Upload RP UF2 firmware
+        if: env.has_uf2 == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.build_name }}.uf2
+          path: ${{ env.build_name }}.uf2
           if-no-files-found: error
