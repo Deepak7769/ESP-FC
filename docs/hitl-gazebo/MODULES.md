@@ -2,7 +2,7 @@
 
 [Architecture](ARCHITECTURE.md) · [Design receipt](https://github.com/Deepak7769/ESP-FC/commit/e890b2b68630eccf6576ab1be7461ac6806c49a2)
 
-GZ-00 through GZ-08 are complete within the passive bench scope. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
+GZ-00 through GZ-09 are complete within the passive bench scope. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
 
 | ID and title | State | Requires | Goal and deliverables | Acceptance criteria | Completion gate |
 |---|---|---|---|---|---|
@@ -15,7 +15,7 @@ GZ-00 through GZ-08 are complete within the passive bench scope. Each module req
 | GZ-06 Telemetry and replay | Complete (passive dataset) | 05 | Capture truth, samples and response separately in telemetry/schema.json and tests/replay.md | Verify timestamps, loss counters, timing distributions and replay tolerance. Saturate observer queue and disconnect consumer | Publish measured timing budget, drops and replay comparison. Block if observer stalls simulation |
 | GZ-07 Read-only dashboard | Complete (offline replay) | 06 | Visualize session in ui/index.html and tests/dashboard.md | Show mock identity, units, validity, age, stop cause and digest. Freeze stream and verify stale warning. Inspect for command routes | Save normal and failed screenshots plus read-only audit |
 | GZ-08 Portability and regression | Complete (primary only) | 07 | Separate platform launchers from shared scenarios in tests/matrix.md and tests/regression.json | Repeat seeded scenarios after clean restart and compare with reference traces. Record platform-specific graphics and timing differences | Require primary environment pass. Mark untested platforms explicitly and withhold portability claims until second environment passes |
-| GZ-09 Operator guide and readiness review | Planned | 08 | Package reproducible walkthrough, cleanup and evidence in README.md and evidence/index.md | Independent walkthrough covers startup, stop, fault recovery, replay and shutdown with hardware absent | Record bench-only verdict and remaining gaps. Physical HITL remains blocked under separate review |
+| GZ-09 Operator guide and readiness review | Complete (automated passive walkthrough only) | 08 | Package reproducible walkthrough, cleanup and evidence in README.md and evidence/index.md | Independent walkthrough covers startup, stop, fault recovery, replay and shutdown with hardware absent | Record bench-only verdict and remaining gaps. Physical HITL remains blocked under separate review |
 
 For every future gate record date, environment, artifact revision or digest, acceptance evidence, deviations, reviewer and pass or blocked decision here. Redact machine identifiers. A blocked gate halts progression. No gate authorizes hardware work or firmware changes.
 
@@ -143,4 +143,26 @@ tests/regression.json 9c64956abfac90be2ff088db251644afab3db9d9ef615d692927979d0b
 tests/regression.py 4490777f3f4dd9ee7898cf9bdc477860e5f15f3738944146888d1e5c399e9bde
 tests/gz08.ps1 38d2473c0bf5c91d99be917efe3af325b734d4504952816752f0bb63ee53e314
 evidence/GZ-08/tmpiqla_fcp/comparison.json bc968b3632c8fbdb933b83396a02ea7fe4299239b8f942d0dd459931561460ac
+```
+
+## GZ-09 | Passive operator walkthrough
+
+Local Start Simulation.bat launches the unpowered bench with a temporary scene broadcaster and separate offline Chrome replay. README.md and evidence/index.md cover operation and recovery. Primary Windows/WSL2 only.
+
+Batch --check saw no Windows ports, received bench sample from an in-memory mock and disconnected. Two visible-window and clock checks reached replay archive. Injected Gazebo failure yielded WSL/Node exits [1, 0], restart and shutdown [0, 0]. No gzsim processes before or after. Separate offline dashboard test passed with six local requests and stale at 265 ms on frame 120. Automated evidence only, no independent human sign-off.
+
+Manual COM diagnostics are receive-only and independent. No device opened, firmware integration, live replay feed, powered model, stability, GPU or hardware acceptance. Physical HITL remains blocked pending separate interface, timing, fault and output isolation review.
+
+Local SHA-256
+```
+Start Simulation.bat caab7015046a46674631d9dedf69d0a913cf99251b7854e0b35a0bdf85654773
+setup/operator_panel.py b53e55beec253a0c35815ea8fd199336a0cd0108a68ea7f48c1f155e65f3acd9
+setup/bench.py 3c71408f7677d3ceb33e40d9d9b48b1abd436822711117f1af258da7edea7c61
+ui/window.cjs 92fbb32129d9d6d7605ddd9347a9543364fcfef9cacc4d15acdbe2024879de4b
+README.md fc378b3db8548fc513635aa773034fe43a73066d76ec49ead31a32e47b93d9c0
+evidence/index.md 1d2efa62c638769e03394ee8f65dd78bb88f4e47c74c306e0fd02dfc4cbb7a6b
+evidence/GZ-09/check.txt aaddb5adf612f592639512319ecf6b34874e64fb1ac9614b5484c64f20364df4
+evidence/GZ-09/normal.png ca9d41c2323e312ddbc396d6e1f14bd18ee1bb01f31361580743cf071246768d
+evidence/GZ-09/failed.png 2306844f285f1694dbc22c5f973af2a8dd22557f72399ab5a28a0a2da532e578
+evidence/GZ-09/end.png 3435811b5c30a4d34f66146a2a544f3115c4e52080d41e7e25d1dfa280eadc35
 ```
