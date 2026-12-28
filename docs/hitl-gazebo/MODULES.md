@@ -2,14 +2,14 @@
 
 [Architecture](ARCHITECTURE.md) · [Design receipt](https://github.com/Deepak7769/ESP-FC/commit/e890b2b68630eccf6576ab1be7461ac6806c49a2)
 
-GZ-00 through GZ-02 are complete. Next is GZ-03, pending a separate start instruction. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
+GZ-00 through GZ-03 are complete. Next is GZ-04, pending a separate start instruction. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
 
 | ID and title | State | Requires | Goal and deliverables | Acceptance criteria | Completion gate |
 |---|---|---|---|---|---|
 | GZ-00 Architecture | Complete | Master baseline | Define boundaries and roadmap in ARCHITECTURE.md and MODULES.md | Pinned source, setup alternatives, dependencies and safety limits documented | Both documents readable on branch with Markdown-only diff |
 | GZ-01 Gazebo setup in Downloads | Complete | 00 | Establish isolated environment, setup guide, launcher and version record in setup/README.md, setup/start.ps1, evidence/environment.txt | Record Windows build, CPU, capacity, WSL and GPU readiness or supported fallback. Launch stock empty world from quoted workspace path, advance clock, pause, close and relaunch without devices | Save versions, two launch logs and GUI evidence. Block on rendering or path failure |
 | GZ-02 Bench isolation and stop behavior | Complete | 01 | Constrain runtime with safety/policy.yaml and tests/isolation.md | Audit device access, network exposure and plugins. Exercise stopped startup, timeout, crash and restart with dummy data | Record negative tests proving no device route and no automatic resume |
-| GZ-03 Scenario configuration | Planned | 02 | Establish one validated source in config/schema.json and config/f450.json | Resolve one digest across consumers. Reject invalid units, missing provenance, duplicate rotor IDs and mismatches | Archive valid manifest and rejection report |
+| GZ-03 Scenario configuration | Complete | 02 | Establish one validated source in config/schema.json and config/f450.json | Resolve one digest across consumers. Reject invalid units, missing provenance, duplicate rotor IDs and mismatches | Archive valid manifest and rejection report |
 | GZ-04 Virtual F450 and sensors | Planned | 03 | Represent passive aircraft in worlds/bench.sdf and models/f450/model.sdf | Check gravity, axes, rotor labels, stationary readings and sample timestamps against declared tolerances. Label assumed mass and inertia | Save reference traces and uncertainty table. No physical fidelity claim |
 | GZ-05 Simulator interface and mock endpoint | Planned | 04 | Specify messages and replay fixtures in interface/contract.md and fixtures/session.jsonl | Match steps and digest. Inject corrupt, stale, repeated, nonfinite and late responses plus bridge loss. Verify model-side expiry and zero virtual demand | All fault traces show latched stop and fresh-session recovery only |
 | GZ-06 Telemetry and replay | Planned | 05 | Capture truth, samples and response separately in telemetry/schema.json and tests/replay.md | Verify timestamps, loss counters, timing distributions and replay tolerance. Saturate observer queue and disconnect consumer | Publish measured timing budget, drops and replay comparison. Block if observer stalls simulation |
@@ -42,3 +42,14 @@ Scope and deviations — executable test embedded in Markdown. Trusted superviso
 
 - safety/policy.yaml `84ad57a9676a387b727c6d83782864a036bd021a011cd7431113b96cacf31fc3`
 - tests/isolation.md `6a49f625d238b8518d491ba56c97ba10ff196ee19cb606cc22e53737064fa19a`
+
+## GZ-03 | Scenario configuration
+
+Follows [GZ-02](https://github.com/Deepak7769/ESP-FC/commit/353a7aea0fe2ed1e7a0355cae0eb0b6ed4c44edc). From the HITL Simulation root run `wsl.exe -d GZ01-Noble -u gzsim -- python3 -B evidence/GZ-03/verify.py`. Draft 2020-12 schema checked. Both session and log fixture readers matched the exact file SHA-256. Archive checked byte for byte. All 41 negative cases rejected, including 30 required-field omissions, invalid units, blank provenance, duplicate rotor labels, inconsistent timing, wrong quaternion order, world hash mismatch, extra field, invalid seed, duplicate key and a separately valid changed seed against the original digest.
+
+Fixed illustrative passive profile, 0.001 s step, 100 Hz observations and 50 Hz logs. Only seed and label order vary. GZ-01 version and world pins taken from environment.txt. No physical model, fidelity claim, running Gazebo consumer, firmware or hardware test. Whitespace changes identity. Local SHA-256 receipts follow.
+
+- config/f450.json and evidence/GZ-03/manifest.json `5476fecbb99533a699b3c1344d9d0081d4f2cc5db4c55f97f89c230d8da1e83c`
+- config/schema.json `421d71b749fea4eb34672a7762c979435d52be5da2af6efac5876a50628a0d6d`
+- evidence/GZ-03/rejections.json `e58ed73df426e3df1584e1152a3600a07be20a0c025a0b9c3f9477252f9abe66`
+- evidence/GZ-03/verify.py `e3a98865afaafa505903d8744cedf4099337f380f1603ffcef7c442ad2c1bc98`
