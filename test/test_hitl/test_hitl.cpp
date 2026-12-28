@@ -6,6 +6,12 @@
 #include <cstdint>
 
 using namespace Espfc::Simulation;
+using Espfc::FC_PID_ALT;
+using Espfc::FC_PID_ITEM_COUNT;
+using Espfc::FC_PID_PITCH;
+using Espfc::FC_PID_POS;
+using Espfc::FC_PID_ROLL;
+using Espfc::PidConfig;
 
 static SensorFrame makeSensor(
     uint32_t sequence = 0,
