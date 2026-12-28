@@ -47,11 +47,25 @@ This receipt applies only to the inspected binary and build recipe. It does not 
 
 [Verifier](../../tests/gz12/verify.sh) rejected four environment settings, an extra target, missing host identity and eleven conflicting defines. Project dependencies were replay.cpp, Timer.cpp/.hpp, Sma.ipp/.hpp and Hal Board/FastCode/Time headers. Static ld listed only replay.o. No unresolved symbols, interpreter or dynamic section. Disassembly showed one syscall, exit (60). No device implementation, startup, serial, radio or output backend linked.
 
-### Remaining boundary
+### Original scalar replay boundary
 
 - [GyroSensor](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Sensor/GyroSensor.cpp#L229-L236) uses Sma conditionally on vector data. Scalar replay excludes acquisition, alignment and the full filter chain. [SensorManager](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/SensorManager.cpp#L14-L81) initializes devices alongside fusion. The recording lacks valid multi-axis gyro and accelerometer state for estimation.
 - [Scheduled control](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Espfc.cpp#L95-L181) depends on timer synchronization, gyro health, preLoop and controller acceptance. The harness exercises Timer::check only. It supplies no initialized model or fabricated readiness. Controller and estimator were excluded.
 - [Mixer startup](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Output/Mixer.cpp#L13-L66) binds drivers and [output](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Output/Mixer.cpp#L310-L357) applies physical writes. No isolated memory sink for this path was verified. No dummy mixer, production edits, Gazebo session, board or actuation. Later gates remain closed.
+
+### GZ-12 independent estimator replay
+
+**PASS for standalone Mahony only. GZ-12 remains PARTIAL.** [Revision f2fae3a](https://github.com/Deepak7769/ESP-FC/commit/f2fae3a5e4df5beacd8bb0aa786cf64eef167458) passed [job 161731145298](https://github.com/Deepak7769/ESP-FC/actions/runs/52296090309/job/161731145298). [Fresh evidence](https://github.com/Deepak7769/ESP-FC/actions/runs/52296090309/artifacts/18050871230) for espfc-gz12-estimator-v1, SHA-256 `c311a268dbf4c17c6dc1cffa22d818736c5432913ccd3c9396a2e24cc9d78690`. The earlier Timer/Sma binary remains separate.
+
+[Estimator test](../../tests/gz12/estimator.cpp) calls the six-input [Mahony implementation](https://github.com/Deepak7769/ESP-FC/blob/f2fae3a5e4df5beacd8bb0aa786cf64eef167458/lib/AHRS/src/Mahony.cpp) used by [Fusion](https://github.com/Deepak7769/ESP-FC/blob/f2fae3a5e4df5beacd8bb0aa786cf64eef167458/lib/Espfc/src/Control/Fusion.cpp#L191-L206), with constructor defaults and no gain changes. Synthetic acceleration stays at (0,0,9.81) m/s². At 0, 1000, 2000 and 4000 µs the recorded z rate is 0, 0, 0.2 and 0.2 rad/s with x and y zero. Timer reads test micros(). The first interval uses 1 ms, then measured simulated deltas. Two fresh runs checked all quaternion components in memory, including z within 1e-7 of 0, 0, 0.0001 and 0.0003. Duplicate step, reversed time and premature sample were rejected. This is a numerical regression fixture only.
+
+[Independent verifier](../../tests/gz12/verify-estimator.sh) passed all 17 configuration rejection cases. Only estimator.o linked, with project inputs limited to the harness, Mahony.cpp/.hpp, helper_3dmath.hpp, Timer.cpp/.hpp and Hal declaration/macro headers. Exact code symbol comparison passed. No unresolved symbols, interpreter or dynamic dependencies. Disassembly showed only exit (60) as a syscall. No hardware startup, driver implementation, transport or output path.
+
+### Blocker and bounded remediation
+
+A standalone quaternion does not establish sensor health. [Fusion startup](https://github.com/Deepak7769/ESP-FC/blob/f2fae3a5e4df5beacd8bb0aa786cf64eef167458/lib/Espfc/src/Control/Fusion.cpp#L11-L31) depends on model configuration and sensor timing. [Controller](https://github.com/Deepak7769/ESP-FC/blob/f2fae3a5e4df5beacd8bb0aa786cf64eef167458/lib/Espfc/src/Control/Controller.cpp#L76-L89) checks attitude readiness for level and altitude modes. Neither replay produces that model state. [Mixer](https://github.com/Deepak7769/ESP-FC/blob/f2fae3a5e4df5beacd8bb0aa786cf64eef167458/lib/Espfc/src/Output/Mixer.hpp#L7-L34) owns two concrete ESC driver objects even though updateMixer is public. [Normal update](https://github.com/Deepak7769/ESP-FC/blob/f2fae3a5e4df5beacd8bb0aa786cf64eef167458/lib/Espfc/src/Output/Mixer.cpp#L95-L117) pairs calculation with writeOutput. Calling the calculation alone would leave driver construction and scheduled acceptance unverified.
+
+Keep the full gate closed. A separate design review would need to establish a driver-free model construction path, replay timestamped observations through actual health and scheduling checks, and demonstrate a calculation boundary with no concrete output objects. Require a fresh dependency and binary audit before execution. Do not force readiness, substitute control results or change production behavior under this test scope. No later module started.
 
 ## Sequential gates
 
