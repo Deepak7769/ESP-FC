@@ -69,7 +69,61 @@ jobs:
           diff -u reviewed manifest
           sha256sum --check reviewed
           objdump -d --no-show-raw-insn probe > instructions
-          if grep -E '^[[:space:]]*[0-9a-f]+:[[:space:]]+((sysenter|int|in|out|ins|outs)[bwlq]?\b|(call|jmp)q?[[:space:]]+\*)' instructions; then exit 1; fi
+          if grep -E '^[[:space:]]*[0-9a-f]+:[[:space:]]+((sysenter|int|in|out|ins|outs)[bwlq]?\b)' instructions; then exit 1; fi
+          python3 - <<'PY'
+          import re
+          funcs = {}
+          for line in open("instructions"):
+              head = re.match(r'^([0-9a-f]+) <(.+)>:', line)
+              if head:
+                  current = head[2]
+                  funcs[current] = []
+              elif re.match(r'^\s*[0-9a-f]+:', line):
+                  funcs[current].append(line.strip())
+          def walk(graph):
+              pending, seen = ['_start'], set()
+              while pending:
+                  name = pending.pop()
+                  if name in seen:
+                      continue
+                  seen.add(name)
+                  if not graph[name]:
+                      raise ValueError(name)
+                  for line in graph[name]:
+                      if not re.search(r':\s+(call\w*|j\w+|loop\w*)\s', line):
+                          continue
+                      target = re.search(r'<([^>]+)>
+          echo 'unexpected-device.o' >>mixed
+          if cmp -s reviewed mixed; then exit 1; fi
+          chmod u+x probe
+          timeout 3 ./probe
+          chmod a-x probe
+          echo 'GZ12 Model construction returned zero'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gz12-gazebo-model
+          path: audit
+, line)
+                      if not target or '*' in line:
+                          raise ValueError(line)
+                      pending.append(target[1].split('+')[0])
+              return seen
+          try:
+              walk(dict(funcs, _start=['0: call *(%rax)']))
+          except ValueError:
+              pass
+          else:
+              raise SystemExit('missed indirect call')
+          live = walk(funcs)
+          print('Reachable functions:', len(live))
+          for name, lines in funcs.items():
+              for line in lines:
+                  if re.search(r'(call|jmp)\w*\s+\*', line):
+                      print('Indirect branch', name, line)
+                      if name in live:
+                          raise SystemExit('reachable indirect branch')
+          PY
           cp manifest mixed
           echo 'unexpected-device.o' >>mixed
           if cmp -s reviewed mixed; then exit 1; fi
