@@ -20,7 +20,7 @@ jobs:
           export LC_ALL=C
           mkdir audit
           src=tests/gz12/gazebo/raw.cpp
-          cc=(env -i PATH=/usr/bin:/bin /usr/bin/g++ -std=c++17 -O1 -fno-inline -fno-pie -nostdlib
+          cc=(env -i PATH=/usr/bin:/bin /usr/bin/g++ -std=c++17 -O1 -fno-inline -fno-jump-tables -fno-pie -nostdlib
               -ffunction-sections -fdata-sections -fno-stack-protector -fno-exceptions -fno-rtti
               -Wall -Wextra -Ilib/Espfc/src -Ilib/Hal/include -Ilib/AHRS/src -Ilib/Gps/src
               -Ilib/betaflight/src -DGZ12_HOST_ONLY=1 -DGZ12_RAW_ONLY=1 -DUNIT_TEST
