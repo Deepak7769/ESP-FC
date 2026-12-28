@@ -1,6 +1,6 @@
 # Gazebo firmware integration readiness
 
-Reviewed [a416493](https://github.com/Deepak7769/ESP-FC/blob/a41649334b787cf5191f96987bb07f3cd3efc470/docs/hitl-gazebo/MODULES.md) on `hitl-gazebo-modular`. Architecture review only. **Proceed with disconnected design. Closed-loop testing and hardware use remain blocked.** All modules below are proposed and unverified.
+Reviewed [a416493](https://github.com/Deepak7769/ESP-FC/blob/a41649334b787cf5191f96987bb07f3cd3efc470/docs/hitl-gazebo/MODULES.md) on `hitl-gazebo-modular`. Architecture review only. **Proceed with disconnected design. Closed-loop testing and hardware use remain blocked.** GZ-10 evidence follows. Later gates remain unverified.
 
 ## What is missing
 
@@ -13,6 +13,14 @@ Reviewed [a416493](https://github.com/Deepak7769/ESP-FC/blob/a41649334b787cf5191
 A distinct test build is feasible in principle. Start with a host executable using the actual ESP-FC processing code and test-only replacements for hardware and time. This tests shared firmware logic in software. Only a separately verified board build can demonstrate hardware-in-the-loop operation. A runtime switch in a production image would leave physical paths reachable.
 
 Gazebo owns time and physics. A private local bridge passes simulated observations and scripted bench inputs to the test process. Only validated virtual mixer results may affect the simulated model. Keep truth for comparison, observers read-only and settings ephemeral. No production configuration writes, physical inputs, radio, device forwarding or physical output backends. Preserve firmware safety checks. If they prevent a test, record the block.
+
+## GZ-10 acceptance
+
+**PASS for the disconnected reference contract only.** [Implementation 1e4f719](https://github.com/Deepak7769/ESP-FC/commit/1e4f719ffc88b7f83f80162296ef86ede10367c3) adds the [contract](ARCHITECTURE.md#gz-10--disconnected-observation-contract-v1) and three host test files. GitHub connector readback matched all four submitted texts. The profile blob matched the digest in both records.
+
+Connector-backed JavaScript validation ran the retrieved [check function](gz10/contract.cjs) in V8 against both retrieved fixtures. One complete capture passed and all 19 mutations failed as expected. Coverage includes units, frames, duplicate rotor identity, version, source, session, digest, step, time, validity, duplicate and unknown fields, numeric overflow, swapped coordinates, truncation, repetition and reversal.
+
+The connector exposed no direct Node runner. The Node file-loading wrapper and GitHub Actions were not exercised. No firmware, simulation or hardware tests ran. The passive launcher remains unchanged. No later gate is accepted.
 
 ## Sequential gates
 
