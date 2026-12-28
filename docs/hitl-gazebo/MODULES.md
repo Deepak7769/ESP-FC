@@ -2,7 +2,7 @@
 
 [Architecture](ARCHITECTURE.md) · [Design receipt](https://github.com/Deepak7769/ESP-FC/commit/e890b2b68630eccf6576ab1be7461ac6806c49a2)
 
-GZ-00 through GZ-04 are complete. Next is GZ-05, pending a separate start instruction. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
+GZ-00 through GZ-04 are complete. GZ-05 mock checks passed. Full gate remains open for Gazebo model-side expiry. GZ-06 remains blocked. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
 
 | ID and title | State | Requires | Goal and deliverables | Acceptance criteria | Completion gate |
 |---|---|---|---|---|---|
@@ -11,7 +11,7 @@ GZ-00 through GZ-04 are complete. Next is GZ-05, pending a separate start instru
 | GZ-02 Bench isolation and stop behavior | Complete | 01 | Constrain runtime with safety/policy.yaml and tests/isolation.md | Audit device access, network exposure and plugins. Exercise stopped startup, timeout, crash and restart with dummy data | Record negative tests proving no device route and no automatic resume |
 | GZ-03 Scenario configuration | Complete | 02 | Establish one validated source in config/schema.json and config/f450.json | Resolve one digest across consumers. Reject invalid units, missing provenance, duplicate rotor IDs and mismatches | Archive valid manifest and rejection report |
 | GZ-04 Virtual F450 and sensors | Complete | 03 | Represent passive aircraft in worlds/bench.sdf and models/f450/model.sdf | Check gravity, axes, rotor labels, stationary readings and sample timestamps against declared tolerances. Label assumed mass and inertia | Save reference traces and uncertainty table. No physical fidelity claim |
-| GZ-05 Simulator interface and mock endpoint | Planned | 04 | Specify messages and replay fixtures in interface/contract.md and fixtures/session.jsonl | Match steps and digest. Inject corrupt, stale, repeated, nonfinite and late responses plus bridge loss. Verify model-side expiry and zero virtual demand | All fault traces show latched stop and fresh-session recovery only |
+| GZ-05 Simulator interface and mock endpoint | Partial (mock PASS only) | 04 | Specify messages and replay fixtures in interface/contract.md and fixtures/session.jsonl | Match steps and digest. Inject corrupt, stale, repeated, nonfinite and late responses plus bridge loss. Verify model-side expiry and zero virtual demand | All fault traces show latched stop and fresh-session recovery only |
 | GZ-06 Telemetry and replay | Planned | 05 | Capture truth, samples and response separately in telemetry/schema.json and tests/replay.md | Verify timestamps, loss counters, timing distributions and replay tolerance. Saturate observer queue and disconnect consumer | Publish measured timing budget, drops and replay comparison. Block if observer stalls simulation |
 | GZ-07 Read-only dashboard | Planned | 06 | Visualize session in ui/index.html and tests/dashboard.md | Show mock identity, units, validity, age, stop cause and digest. Freeze stream and verify stale warning. Inspect for command routes | Save normal and failed screenshots plus read-only audit |
 | GZ-08 Portability and regression | Planned | 07 | Separate platform launchers from shared scenarios in tests/matrix.md and tests/regression.json | Repeat seeded scenarios after clean restart and compare with reference traces. Record platform-specific graphics and timing differences | Require primary environment pass. Mark untested platforms explicitly and withhold portability claims until second environment passes |
@@ -63,3 +63,15 @@ Codex reviewed against [GZ-03](https://github.com/Deepak7769/ESP-FC/commit/58282
 - Scenario SHA-256 `5f0972948981a53db6e8b6f4e5ff990ced2f66843fe6ce5e9cfd875966fdbb78`
 - evidence/GZ-04/reference.json `60018738193e10157684b169a27c5573010076daef9d268c89d66aba515d1bd3`
 - evidence/GZ-04/uncertainty.md `83fb4edd11eacce2893ccd333375dd4731dae98e58396cc31d4bfc8f75c058d3`
+
+## GZ-05 receipt · 2026-12-28 · PARTIAL
+
+GZ-04 baseline dba9c1ba22872fba05536f3f8d01e6aa4477aa92. [Contract and replay instructions](interface/contract.md) committed at 52c579e478828befb69e78edd054b2573ec81615. Local GZ01-Noble Python replay only. Verified GZ-03 manifest and GZ-04 scenario pins, then 320 matching observation/reply pairs. All 23 fault traces latched zero, rejected replay and session reuse, and accepted a fresh session. Causes were 15 invalid, one unsolicited, four expired, one each disconnect, pause and reset. Includes simulated endpoint silence and real one-shot child bridge exit. Python sink observed expiry 150.159336 ms from request in that run (150 ms lease).
+
+No Gazebo model watchdog was exercised. Model-side expiry remains unverified and blocks full acceptance. Passive replay only, no live Gazebo connection, firmware, hardware or powered model.
+
+Local SHA-256 records
+
+- interface/replay.py `54ca7ee2c9f3f5d3b4c147cb24a4f4d8977a413f23c8caf565a134097464bf15`
+- fixtures/session.jsonl `27ce8f13716bd5af9f06cb89e21befe662d4d2a404efc92e6df80cbef107b887`
+- evidence/GZ-05/results.json `0b89c3c90e80647e0b9628c565f28f7224e38cde65f20e1161355e52c8a2a903`
