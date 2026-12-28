@@ -43,7 +43,7 @@ nm -C --defined-only "$name" | tee symbols
 grep -Fx ESPFC-GZ11-HOST-ONLY-v1 <(strings "$name")
 objdump -dC "$name" | tee assembly
 [[ $(grep -cw syscall assembly) == 1 ]]
-if grep -Ew 'sysenter|int|in|out' assembly; then exit 1; fi
+if objdump -d --no-show-raw-insn "$name" | grep -E '^[[:space:]]*[0-9a-f]+:[[:space:]]+(sysenter|int|in|out)\b'; then exit 1; fi
 awk '$2 ~ /^[TtWw]$/ {print substr($0,20)}' symbols >code
 grep -Fx _start code
 grep -Fx 'int Espfc::Utils::deadband<int>(int, int)' code
