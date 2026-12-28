@@ -1,6 +1,6 @@
 # Gazebo firmware integration readiness
 
-Reviewed [a416493](https://github.com/Deepak7769/ESP-FC/blob/a41649334b787cf5191f96987bb07f3cd3efc470/docs/hitl-gazebo/MODULES.md) on `hitl-gazebo-modular`. Architecture review only. **Proceed with disconnected design. Closed-loop testing and hardware use remain blocked.** GZ-10 evidence follows. Later gates remain unverified.
+Reviewed [a416493](https://github.com/Deepak7769/ESP-FC/blob/a41649334b787cf5191f96987bb07f3cd3efc470/docs/hitl-gazebo/MODULES.md) on `hitl-gazebo-modular`. Architecture review only. **Proceed with disconnected design. Closed-loop testing and hardware use remain blocked.** GZ-10 and GZ-11 evidence follows. Later gates remain unverified.
 
 ## What is missing
 
@@ -21,6 +21,23 @@ Gazebo owns time and physics. A private local bridge passes simulated observatio
 Connector-backed JavaScript validation ran the retrieved [check function](gz10/contract.cjs) in V8 against both retrieved fixtures. One complete capture passed and all 19 mutations failed as expected. Coverage includes units, frames, duplicate rotor identity, version, source, session, digest, step, time, validity, duplicate and unknown fields, numeric overflow, swapped coordinates, truncation, repetition and reversal.
 
 The connector exposed no direct Node runner. The Node file-loading wrapper and GitHub Actions were not exercised. No firmware, simulation or hardware tests ran. The passive launcher remains unchanged. No later gate is accepted.
+
+## GZ-11 isolation acceptance
+
+**PASS for the disconnected Linux x86-64 probe only.** [Tested revision ace3d34](https://github.com/Deepak7769/ESP-FC/commit/ace3d34dd0c158064133daec5cbc9037be63bd27) passed [GitHub Actions 52293012932](https://github.com/Deepak7769/ESP-FC/actions/runs/52293012932). [Evidence artifact 18049596216](https://github.com/Deepak7769/ESP-FC/actions/runs/52293012932/artifacts/18049596216) includes the link map, dependencies, symbols, disassembly and executable. Binary espfc-gz11-host-only-v1 SHA-256 `7b8f64c555f39cc5436b75599d8d12b2ced6ad0488ed47f8f68119dce8a698fa`.
+
+The job rejected four mixed environment settings, an extra target, missing host identity and eleven incompatible defines. Direct static ld trace listed only probe.o. No undefined symbols, interpreter or dynamic section. The five code symbols were _start, check, FakeBench reset and requestOutput, and Espfc::Utils::deadband<int>. The sole syscall was exit (60). The probe returned zero. Earlier runs failed on freestanding math headers and a mnemonic scan matching C++ type names. Both checks were corrected before acceptance.
+
+### Production paths excluded
+
+Audit at [2daba0a](https://github.com/Deepak7769/ESP-FC/tree/2daba0a8dbeee7d96d79e34eadc1181afecbc689), paths relative to lib/Espfc/src unless noted.
+
+- Repository src/main.cpp:42,128,159 enters Espfc.cpp:26–37, including LED, serial, hardware, mixer and buzzer initialization. Output/Mixer.cpp:13–66 binds motor and servo drivers.
+- Espfc.cpp:153 updates the mixer. Invalid samples, disarm and gyro faults can still reach safe writes at 181,191,284–311. Output/Mixer.cpp:314–357 applies normal and safe values to both driver types.
+- Connect/MspProcessor.cpp:1838–1850 changes disarmed values. The guarded passthrough path at 2023–2036 can schedule ESC processing. Connect/Cli.cpp:1692 and Connect/MspProcessor.cpp:2170 reach Hardware.cpp:206–214, which ends drivers and resets the board.
+- None of these translation units or their startup hooks belong to the probe. Its only project header is Utils/Math.hpp. It exercises deadband with a synthetic tick and checks refusal before and during a synthetic fault and after memory reset. No output values, backend, transport or persistent settings exist.
+
+This receipt applies only to the inspected binary and build recipe. It does not exercise production startup, recovery, sensor processing, control or mixer behavior. Any expanded link requires fresh isolation evidence. No simulator, board or physical I/O was tested. GZ-12 and later gates remain unaccepted.
 
 ## Sequential gates
 
