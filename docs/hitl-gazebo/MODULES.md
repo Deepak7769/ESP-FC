@@ -2,7 +2,7 @@
 
 [Architecture](ARCHITECTURE.md) · [Design receipt](https://github.com/Deepak7769/ESP-FC/commit/e890b2b68630eccf6576ab1be7461ac6806c49a2)
 
-GZ-00 through GZ-07 are complete within the passive bench scope. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
+GZ-00 through GZ-08 are complete within the passive bench scope. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
 
 | ID and title | State | Requires | Goal and deliverables | Acceptance criteria | Completion gate |
 |---|---|---|---|---|---|
@@ -14,7 +14,7 @@ GZ-00 through GZ-07 are complete within the passive bench scope. Each module req
 | GZ-05 Simulator interface and mock endpoint | Complete (passive indicator) | 04 | Specify messages and replay fixtures in interface/contract.md and fixtures/session.jsonl | Match steps and digest. Inject corrupt, stale, repeated, nonfinite and late responses plus bridge loss. Verify model-side expiry and zero virtual demand | All fault traces show latched stop and fresh-session recovery only |
 | GZ-06 Telemetry and replay | Complete (passive dataset) | 05 | Capture truth, samples and response separately in telemetry/schema.json and tests/replay.md | Verify timestamps, loss counters, timing distributions and replay tolerance. Saturate observer queue and disconnect consumer | Publish measured timing budget, drops and replay comparison. Block if observer stalls simulation |
 | GZ-07 Read-only dashboard | Complete (offline replay) | 06 | Visualize session in ui/index.html and tests/dashboard.md | Show mock identity, units, validity, age, stop cause and digest. Freeze stream and verify stale warning. Inspect for command routes | Save normal and failed screenshots plus read-only audit |
-| GZ-08 Portability and regression | Planned | 07 | Separate platform launchers from shared scenarios in tests/matrix.md and tests/regression.json | Repeat seeded scenarios after clean restart and compare with reference traces. Record platform-specific graphics and timing differences | Require primary environment pass. Mark untested platforms explicitly and withhold portability claims until second environment passes |
+| GZ-08 Portability and regression | Complete (primary only) | 07 | Separate platform launchers from shared scenarios in tests/matrix.md and tests/regression.json | Repeat seeded scenarios after clean restart and compare with reference traces. Record platform-specific graphics and timing differences | Require primary environment pass. Mark untested platforms explicitly and withhold portability claims until second environment passes |
 | GZ-09 Operator guide and readiness review | Planned | 08 | Package reproducible walkthrough, cleanup and evidence in README.md and evidence/index.md | Independent walkthrough covers startup, stop, fault recovery, replay and shutdown with hardware absent | Record bench-only verdict and remaining gaps. Physical HITL remains blocked under separate review |
 
 For every future gate record date, environment, artifact revision or digest, acceptance evidence, deviations, reviewer and pass or blocked decision here. Redact machine identifiers. A blocked gate halts progression. No gate authorizes hardware work or firmware changes.
@@ -128,4 +128,19 @@ dashboard.md bde1183ebbd1b592deda8ea475816dbd78cf3c8afeb5e99bbad09cf937cb41b9
 end.png 75395d0d16278c36f5035e40be5bc23de090500903a7fcfca39b596224750693
 failed.png 6ec7218e673963a9cc5000890689743805953bda482f3ff7b6ecfd46933a6366
 normal.png 670197765029b8d52b2f99cd56cf71e2e25513ca3814a3c6b7d91c1202c073ea
+```
+
+## GZ-08 receipt · 2026-12-28 · PASS (primary only)
+
+Local tests/gz08.ps1 on Windows with dedicated GZ01-Noble WSL2, Jetty 10.8.0, isolated loopback and non-root capture. Two clean server starts, seed 42. Both matched GZ-04 sensors and pinned GZ-06 A/B pose, IMU, altimeter and offline mock traces. All 2,560 rows matched with zero maximum component difference at 1e-6 tolerance, host timestamps excluded. Both ended at zero. Dashboard files hash checked only.
+
+Headless real-time factors 1.000002 and 1.000056. Maximum host pose gaps 10.409 and 10.594 ms. Prior GUI software llvmpipe only. No GPU, deadline, hardware or portability claim. Alternate environments untested. Local matrix records limitations and reproduction.
+
+SHA-256
+```
+tests/matrix.md ddfd1d19defb63c1d92919d5773d76918077631b267a95bb07f2245bb7615b5e
+tests/regression.json 9c64956abfac90be2ff088db251644afab3db9d9ef615d692927979d0b0a2215
+tests/regression.py 4490777f3f4dd9ee7898cf9bdc477860e5f15f3738944146888d1e5c399e9bde
+tests/gz08.ps1 38d2473c0bf5c91d99be917efe3af325b734d4504952816752f0bb63ee53e314
+evidence/GZ-08/tmpiqla_fcp/comparison.json bc968b3632c8fbdb933b83396a02ea7fe4299239b8f942d0dd459931561460ac
 ```
