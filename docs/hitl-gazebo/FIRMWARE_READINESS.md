@@ -120,6 +120,14 @@ The fixture supplied big-endian signed XYZ counts to the original BaseSensor dec
 
 **Remaining gap.** The fixture owns framing and call order. [GyroSensor::begin](https://github.com/Deepak7769/ESP-FC/blob/9694cbf133766d8545eaa68f328e7e43ed0ac54f/lib/Espfc/src/Sensor/GyroSensor.cpp#L21-L62) requires device configuration and verification. [GyroSensor::read](https://github.com/Deepak7769/ESP-FC/blob/9694cbf133766d8545eaa68f328e7e43ed0ac54f/lib/Espfc/src/Sensor/GyroSensor.cpp#L181-L246) requires that state and calls readGyro. Device acquisition, physical scaling, board alignment, configured filters and integrated controller and mixer execution remain unverified. Stop here pending a separate review of device-independent processing boundaries. No hardware or closed loop ran.
 
+### GZ-12 passive board matrix check
+
+**PASS for vector conversion and fixed matrix cases only. GZ-12 remains PARTIAL.** [Fixture e0e84cb](https://github.com/Deepak7769/ESP-FC/blob/e0e84cb0950eb6ef605d7aeda946cc3d97d82e1c/tests/gz12/gazebo/matrix.cpp) passed [job 161928785175](https://github.com/Deepak7769/ESP-FC/actions/runs/52354045557/job/161928785175). Three synthetic signed vectors, including zero, used a test scale of 0.25. The unchanged [matrix helper](https://github.com/Deepak7769/ESP-FC/blob/e0e84cb0950eb6ef605d7aeda946cc3d97d82e1c/lib/AHRS/src/helper_3dmath.hpp) returned the expected identity and positive quarter-turn about Z, (y, −x, z), within 0.00001 per component. Constant angles may be folded by the compiler. This does not verify device scale, mounting or live configuration.
+
+[Pre-execution audit](https://github.com/Deepak7769/ESP-FC/actions/runs/52353945019/job/161928443458) found one object, one project header, no unresolved symbols or dynamic startup and one exit syscall. The existing raw workflow matched dependency, symbol, disassembly and binary hashes before execution. [Evidence](https://github.com/Deepak7769/ESP-FC/actions/runs/52354045557/artifacts/18075480902), binary SHA-256 `763d552493dd0eb731f9d792e8d5c89e493c15896a9155b42e3d02e253e18ab8`. The workflow also ran its existing raw job automatically.
+
+The [gyro read path](https://github.com/Deepak7769/ESP-FC/blob/e0e84cb0950eb6ef605d7aeda946cc3d97d82e1c/lib/Espfc/src/Sensor/GyroSensor.cpp#L181-L246) requires verified device state before applying the matrix. A passive helper test cannot establish acquisition, integrated estimation, scheduled control or mixer results. Stop at GZ-12. No production code or device operations.
+
 ## Sequential gates
 
 Require recorded evidence for each gate before advancing. Keep firmware in the repository and simulator assets in the existing simulator workspace.
