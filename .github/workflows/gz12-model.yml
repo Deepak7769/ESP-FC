@@ -1,0 +1,67 @@
+name: GZ-12 Model link audit
+on:
+  push:
+    branches: [hitl-gazebo-modular]
+    paths: ['tests/gz12/model.cpp', '.github/workflows/gz12-model.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect construction only without executing any probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir audit
+          src=tests/gz12/model.cpp
+          cc=(env -i PATH=/usr/bin:/bin /usr/bin/g++ -std=c++17 -O1 -fno-inline -fno-pie -nostdlib
+              -ffunction-sections -fdata-sections -fno-stack-protector -fno-exceptions -fno-rtti
+              -Wall -Wextra -Ilib/Espfc/src -Ilib/Hal/include -Ilib/AHRS/src -Ilib/Gps/src
+              -Ilib/betaflight/src -DGZ12_HOST_ONLY=1)
+          printf '%q ' "${cc[@]}" >audit/compiler
+          g++ --version >>audit/compiler
+          for flag in ESP32 ARDUINO ARCH_RP2040 UNIT_TEST ESPFC_PRODUCTION; do
+            if "${cc[@]}" -D"$flag" -E "$src" >/dev/null 2>audit/$flag.err; then exit 1; fi
+            grep 'GZ12 requires' audit/$flag.err
+          done
+          for mode in standalone diagnostic; do
+            d=audit/$mode
+            mkdir "$d"
+            extra=()
+            if [[ $mode == diagnostic ]]; then
+              extra=(-DUNIT_TEST -DGZ12_LINK_DIAGNOSTIC -DNO_GLOBAL_INSTANCES -DF_CPU=160000000UL -DIRAM_ATTR=)
+            fi
+            echo "$mode ${extra[*]}"
+            if ! "${cc[@]}" "${extra[@]}" -H -MMD -MF "$d/deps" -c "$src" -o "$d/model.o" 2>"$d/includes"; then
+              grep -E 'error:|required from' "$d/includes" | head -25 || true
+              continue
+            fi
+            sha256sum "$d/model.o"
+            nm -C "$d/model.o" >"$d/symbols"
+            nm -uC "$d/model.o" | tee "$d/unresolved"
+            readelf -SWr "$d/model.o" >"$d/sections"
+            objdump -drC "$d/model.o" >"$d/disassembly"
+            if ld -static --gc-sections --undefined=gz12_model_identity -e _start -t -Map="$d/map" -o "$d/probe" "$d/model.o" >"$d/inputs" 2>"$d/errors"; then
+              chmod a-x "$d/probe"
+              sha256sum "$d/probe"
+              readelf -aW "$d/probe" >"$d/elf"
+              nm -C "$d/probe" >"$d/linked-symbols"
+              objdump -dC "$d/probe" >"$d/linked-code"
+            else
+              cat "$d/errors"
+            fi
+            cat "$d/inputs"
+          done
+          echo '::error::Execution disabled. Standalone isolation requires reviewed link evidence.'
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gz12-model-audit
+          path: audit
+          if-no-files-found: error
