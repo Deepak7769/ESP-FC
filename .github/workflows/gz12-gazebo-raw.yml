@@ -126,3 +126,42 @@ jobs:
         with:
           name: gz12-gazebo-raw
           path: audit
+
+  matrix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Audit passive matrix fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir matrix
+          cd matrix
+          src=../tests/gz12/gazebo/matrix.cpp
+          cc=(env -i PATH=/usr/bin:/bin /usr/bin/g++ -std=c++17 -O3 -I../lib/AHRS/src
+              -fno-pie -nostdlib -fno-stack-protector -fno-exceptions -fno-rtti -Wall -Wextra -Werror)
+          for flag in -UGZ12_MATRIX_ONLY -DESP32 -DARDUINO -DUNIT_TEST; do
+            if "${cc[@]}" -DGZ12_MATRIX_ONLY=1 "$flag" -E "$src" >/dev/null 2>err; then exit 1; fi
+            grep 'GZ12 matrix host only' err
+          done
+          "${cc[@]}" -DGZ12_MATRIX_ONLY=1 -MMD -MF deps -c "$src" -o matrix.o
+          cat deps
+          ld -static -e _start -t -Map=map -o probe matrix.o | tee linked
+          chmod a-x probe
+          [[ $(cat linked) == matrix.o && -z $(nm -u probe) ]]
+          readelf -lSWd probe >headers
+          if grep -E 'INTERP|DYNAMIC|NEEDED|\.init|\.fini|\.ctors|\.dtors' headers; then exit 1; fi
+          nm -C probe | tee symbols
+          objdump -d --no-show-raw-insn probe >assembly
+          [[ $(grep -cw syscall assembly) == 1 ]]
+          if grep -E ':\s+((sysenter|int|in|out|ins|outs)[bwlq]?\b|.*(call|jmp)\w*\s+\*)' assembly; then exit 1; fi
+          grep -B5 syscall assembly
+          sha256sum deps symbols assembly probe | tee manifest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gz12-matrix
+          path: matrix
