@@ -92,19 +92,7 @@ jobs:
                   for line in graph[name]:
                       if not re.search(r':\s+(call\w*|j\w+|loop\w*)\s', line):
                           continue
-                      target = re.search(r'<([^>]+)>
-          echo 'unexpected-device.o' >>mixed
-          if cmp -s reviewed mixed; then exit 1; fi
-          chmod u+x probe
-          timeout 3 ./probe
-          chmod a-x probe
-          echo 'GZ12 Model construction returned zero'
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: gz12-gazebo-model
-          path: audit
-, line)
+                      target = re.search(r'<([^>]+)>$', line)
                       if not target or '*' in line:
                           raise ValueError(line)
                       pending.append(target[1].split('+')[0])
