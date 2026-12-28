@@ -2,7 +2,7 @@
 
 [Architecture](ARCHITECTURE.md) · [Design receipt](https://github.com/Deepak7769/ESP-FC/commit/e890b2b68630eccf6576ab1be7461ac6806c49a2)
 
-GZ-00 through GZ-03 are complete. Next is GZ-04, pending a separate start instruction. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
+GZ-00 through GZ-04 are complete. Next is GZ-05, pending a separate start instruction. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
 
 | ID and title | State | Requires | Goal and deliverables | Acceptance criteria | Completion gate |
 |---|---|---|---|---|---|
@@ -10,7 +10,7 @@ GZ-00 through GZ-03 are complete. Next is GZ-04, pending a separate start instru
 | GZ-01 Gazebo setup in Downloads | Complete | 00 | Establish isolated environment, setup guide, launcher and version record in setup/README.md, setup/start.ps1, evidence/environment.txt | Record Windows build, CPU, capacity, WSL and GPU readiness or supported fallback. Launch stock empty world from quoted workspace path, advance clock, pause, close and relaunch without devices | Save versions, two launch logs and GUI evidence. Block on rendering or path failure |
 | GZ-02 Bench isolation and stop behavior | Complete | 01 | Constrain runtime with safety/policy.yaml and tests/isolation.md | Audit device access, network exposure and plugins. Exercise stopped startup, timeout, crash and restart with dummy data | Record negative tests proving no device route and no automatic resume |
 | GZ-03 Scenario configuration | Complete | 02 | Establish one validated source in config/schema.json and config/f450.json | Resolve one digest across consumers. Reject invalid units, missing provenance, duplicate rotor IDs and mismatches | Archive valid manifest and rejection report |
-| GZ-04 Virtual F450 and sensors | Planned | 03 | Represent passive aircraft in worlds/bench.sdf and models/f450/model.sdf | Check gravity, axes, rotor labels, stationary readings and sample timestamps against declared tolerances. Label assumed mass and inertia | Save reference traces and uncertainty table. No physical fidelity claim |
+| GZ-04 Virtual F450 and sensors | Complete | 03 | Represent passive aircraft in worlds/bench.sdf and models/f450/model.sdf | Check gravity, axes, rotor labels, stationary readings and sample timestamps against declared tolerances. Label assumed mass and inertia | Save reference traces and uncertainty table. No physical fidelity claim |
 | GZ-05 Simulator interface and mock endpoint | Planned | 04 | Specify messages and replay fixtures in interface/contract.md and fixtures/session.jsonl | Match steps and digest. Inject corrupt, stale, repeated, nonfinite and late responses plus bridge loss. Verify model-side expiry and zero virtual demand | All fault traces show latched stop and fresh-session recovery only |
 | GZ-06 Telemetry and replay | Planned | 05 | Capture truth, samples and response separately in telemetry/schema.json and tests/replay.md | Verify timestamps, loss counters, timing distributions and replay tolerance. Saturate observer queue and disconnect consumer | Publish measured timing budget, drops and replay comparison. Block if observer stalls simulation |
 | GZ-07 Read-only dashboard | Planned | 06 | Visualize session in ui/index.html and tests/dashboard.md | Show mock identity, units, validity, age, stop cause and digest. Freeze stream and verify stale warning. Inspect for command routes | Save normal and failed screenshots plus read-only audit |
@@ -53,3 +53,13 @@ Fixed illustrative passive profile, 0.001 s step, 100 Hz observations and 50 Hz 
 - config/schema.json `421d71b749fea4eb34672a7762c979435d52be5da2af6efac5876a50628a0d6d`
 - evidence/GZ-03/rejections.json `e58ed73df426e3df1584e1152a3600a07be20a0c025a0b9c3f9477252f9abe66`
 - evidence/GZ-03/verify.py `e3a98865afaafa505903d8744cedf4099337f380f1603ffcef7c442ad2c1bc98`
+
+## GZ-04 receipt · 2026-12-28 · PASS
+
+Codex reviewed against [GZ-03](https://github.com/Deepak7769/ESP-FC/commit/58282ebcc0fdc671e74315a5f61fab3fd8da6927). WSL2 GZ01-Noble, Jetty 10.8.0 headless, private loopback only. Local tests/gz04.py launches worlds/bench.sdf with models/f450/model.sdf. See evidence/GZ-04/uncertainty.md for invocation and assumptions. GZ-03 empty-world profile unchanged and validated as input. Separate scenario pins passive dynamics and full-rate diagnostic capture.
+
+321 samples each from stock IMU and altimeter at 1 ms then 10–3200 ms every 10 ms. Explicit paused multistep corrected an unbounded diagnostic run. Drop speed −0.981 m/s at 100 ms. Checked gravity through 150 ms, FLU marker signs and identity ENU alignment. Contact still settling at 1.6 s. At 2.80–3.20 s specific force +9.81 m/s² up, zero angular rate and vertical speed, relative height −0.20 m within 1e−5 SI. No rotated or lateral motion test. Invented box inertia and mass. No physical fidelity, hardware, firmware or powered flight.
+
+- Scenario SHA-256 `5f0972948981a53db6e8b6f4e5ff990ced2f66843fe6ce5e9cfd875966fdbb78`
+- evidence/GZ-04/reference.json `60018738193e10157684b169a27c5573010076daef9d268c89d66aba515d1bd3`
+- evidence/GZ-04/uncertainty.md `83fb4edd11eacce2893ccd333375dd4731dae98e58396cc31d4bfc8f75c058d3`
