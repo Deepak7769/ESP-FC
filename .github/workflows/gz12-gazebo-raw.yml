@@ -1,0 +1,104 @@
+name: GZ-12 Gazebo raw isolation
+on:
+  push:
+    branches: [hitl-gazebo-modular]
+    paths: ['tests/gz12/gazebo/**', '.github/workflows/gz12-gazebo-raw.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Audit raw binary without execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          mkdir audit
+          src=tests/gz12/gazebo/raw.cpp
+          cc=(env -i PATH=/usr/bin:/bin /usr/bin/g++ -std=c++17 -O1 -fno-inline -fno-pie -nostdlib
+              -ffunction-sections -fdata-sections -fno-stack-protector -fno-exceptions -fno-rtti
+              -Wall -Wextra -Ilib/Espfc/src -Ilib/Hal/include -Ilib/AHRS/src -Ilib/Gps/src
+              -Ilib/betaflight/src -DGZ12_HOST_ONLY=1 -DGZ12_RAW_ONLY=1 -DUNIT_TEST
+              -DNO_GLOBAL_INSTANCES -DF_CPU=160000000UL -DIRAM_ATTR=)
+          printf '%q ' "${cc[@]}" >audit/compiler
+          g++ --version >>audit/compiler
+          for flag in -UGZ12_HOST_ONLY -UGZ12_RAW_ONLY -UUNIT_TEST -DESP32 -DARDUINO -DARCH_RP2040 -DESPFC_PRODUCTION; do
+            if "${cc[@]}" "$flag" -E "$src" >/dev/null 2>audit/reject; then exit 1; fi
+            grep 'GZ12 requires' audit/reject
+          done
+          objs=()
+          for file in "$src" lib/Espfc/src/{Utils/{Timer,Stats,Logger,Filter},Control/Pid,Sensor/BaseSensor,Connect/{Msp,StatusLed}}.cpp; do
+            o=audit/$(basename "$file" .cpp).o
+            "${cc[@]}" -MMD -MF "$o.d" -c "$file" -o "$o"
+            objs+=("$o")
+          done
+          cd audit
+          ld -static --gc-sections --undefined=gz12_model_identity -e _start -Map=map -t -o probe "${objs[@]#audit/}" | tee inputs
+          chmod a-x probe
+          diff -u <(printf '%s\n' "${objs[@]#audit/}") inputs
+          sha256sum probe
+          readelf -lSWd probe > headers
+          nm -C --defined-only probe | tee symbols
+          objdump -dC probe > assembly
+          [[ -z $(nm -u probe) ]]
+          ! grep -Eq 'INTERP|DYNAMIC|NEEDED|\.init|\.fini|\.ctors|\.dtors' headers || exit 1
+          [[ $(grep -cw syscall assembly) == 1 ]]
+          grep -B4 -w syscall assembly
+          grep -F 'Espfc::Model::Model()' symbols
+          if grep -E 'Hal::(Gpio|EscDriver::|Serial|Board::)|StatusLed::(begin|update)|::(attach|apply|writeOutput|writeSafeOutput)\(' symbols; then exit 1; fi
+          sha256sum *.d symbols assembly probe > manifest
+          cat manifest
+          objdump -d --no-show-raw-insn probe > instructions
+          if grep -E '^[[:space:]]*[0-9a-f]+:[[:space:]]+((sysenter|int|in|out|ins|outs)[bwlq]?\b)' instructions; then exit 1; fi
+          python3 - <<'PY'
+          import re
+          funcs = {}
+          for line in open("instructions"):
+              head = re.match(r'^([0-9a-f]+) <(.+)>:', line)
+              if head:
+                  current = head[2]
+                  funcs[current] = []
+              elif re.match(r'^\s*[0-9a-f]+:', line):
+                  funcs[current].append(line.strip())
+          def walk(graph):
+              pending, seen = ['_start'], set()
+              while pending:
+                  name = pending.pop()
+                  if name in seen:
+                      continue
+                  seen.add(name)
+                  if not graph[name]:
+                      raise ValueError(name)
+                  for line in graph[name]:
+                      if not re.search(r':\s+(call\w*|j\w+|loop\w*)\s', line):
+                          continue
+                      target = re.search(r'<([^>]+)>$', line)
+                      if not target or '*' in line:
+                          raise ValueError(line)
+                      pending.append(target[1].split('+')[0])
+              return seen
+          try:
+              walk(dict(funcs, _start=['0: call *(%rax)']))
+          except ValueError:
+              pass
+          else:
+              raise SystemExit('missed indirect call')
+          live = walk(funcs)
+          print('Reachable functions:', len(live))
+          for name, lines in funcs.items():
+              for line in lines:
+                  if re.search(r'(call|jmp)\w*\s+\*', line):
+                      print('Indirect branch', name, line)
+                      if name in live:
+                          raise SystemExit('reachable indirect branch')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gz12-gazebo-raw
+          path: audit
