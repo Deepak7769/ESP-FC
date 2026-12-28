@@ -29,6 +29,7 @@ jobs:
             if "${cc[@]}" -D"$flag" -E "$src" >/dev/null 2>audit/$flag.err; then exit 1; fi
             grep 'GZ12 requires' audit/$flag.err
           done
+          failed=0
           for mode in standalone diagnostic; do
             d=audit/$mode
             mkdir "$d"
@@ -39,6 +40,8 @@ jobs:
             echo "$mode ${extra[*]}"
             if ! "${cc[@]}" "${extra[@]}" -H -MMD -MF "$d/deps" -c "$src" -o "$d/model.o" 2>"$d/includes"; then
               grep -E 'error:|required from' "$d/includes" | head -25 || true
+              echo "::error::$mode compilation failed"
+              failed=1
               continue
             fi
             sha256sum "$d/model.o"
@@ -54,11 +57,13 @@ jobs:
               objdump -dC "$d/probe" >"$d/linked-code"
             else
               cat "$d/errors"
+              echo "::error::$mode link failed"
+              failed=1
             fi
             cat "$d/inputs"
           done
-          echo '::error::Execution disabled. Standalone isolation requires reviewed link evidence.'
-          exit 1
+          echo 'Audit only. Execution disabled even if both profiles link.'
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
