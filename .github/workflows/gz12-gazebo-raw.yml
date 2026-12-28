@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Audit raw binary without execution
+      - name: Run twice only after matching the audited raw binary
         shell: bash
         run: |
           set -euo pipefail
@@ -53,6 +53,22 @@ jobs:
           if grep -E 'Hal::(Gpio|EscDriver::|Serial|Board::)|StatusLed::(begin|update)|::(attach|apply|writeOutput|writeSafeOutput)\(' symbols; then exit 1; fi
           sha256sum *.d symbols assembly probe > manifest
           cat manifest
+          cat >reviewed <<'EOF'
+          dc83880fca6e0a3295fc5660154b16c78be1b46273441f4ec45e6fb50ec1f5e0  BaseSensor.o.d
+          457124b4938f30f34b3fe24be756f047cffaafed035cbd860e1a57e4a9d56f5d  Filter.o.d
+          9039c6b35241b01612b828790240e033231601472fea0e668195fa838ac68006  Logger.o.d
+          335c8afb4916fa6ae0a59792de9c89bce0fcae42e40fceb8bed81252e267e417  Msp.o.d
+          40006a5b513925035807caee777943c84e0a05de348658fd708954585fb2b644  Pid.o.d
+          a81f7545c54d55a00f1bf5dcc850620aa8876ce0ddab215288f33cbbc91ff74c  Stats.o.d
+          4b6de0d64197475a43a9c9fe9fe880eca181ae4f545412f6bbff2f2da0298348  StatusLed.o.d
+          bd838e21bcde80f387756f90b55b414862076ed1d8ed981dce6ee7e89d0476e4  Timer.o.d
+          4f4c2c6b1511f9e80043c816f16ab963d9bb8af49cf4a42e3e499e4f0e05a64c  raw.o.d
+          da3a4ce1dc611721fe6466967aec82e44940930756595241f9d17ebd6aec1b87  symbols
+          5598f5da06d1eaa8bba51685bdf9d5d17db1cddb821a32732408d189bd02936e  assembly
+          b39530cfb6b586c8ee4e4b2718c67320a07ce9f96e334df90c522283a292c0b0  probe
+          EOF
+          diff -u reviewed manifest
+          sha256sum --check reviewed
           objdump -d --no-show-raw-insn probe > instructions
           if grep -E '^[[:space:]]*[0-9a-f]+:[[:space:]]+((sysenter|int|in|out|ins|outs)[bwlq]?\b)' instructions; then exit 1; fi
           python3 - <<'PY'
@@ -97,6 +113,14 @@ jobs:
                       if name in live:
                           raise SystemExit('reachable indirect branch')
           PY
+          cp manifest mixed
+          echo 'unexpected-device.o' >>mixed
+          if cmp -s reviewed mixed; then exit 1; fi
+          chmod u+x probe
+          timeout 3 ./probe
+          timeout 3 ./probe
+          chmod a-x probe
+          echo 'GZ12 raw replay returned zero'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
