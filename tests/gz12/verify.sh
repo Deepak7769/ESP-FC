@@ -52,10 +52,27 @@ grep -Fx _start code
 grep -Fx micros code
 grep -Fx 'Espfc::Utils::Timer::check()' code
 grep -F '::update(float const&)' code
-if grep -Ev '^(_start|micros|Hal::abort\(char const\*\)|\(anonymous namespace\)::(check|replay)\(.*\)|Espfc::Utils::Timer::(Timer|check|update|setInterval)\(.*\)|Espfc::Utils::Sma<float, 2ul>::(Sma|begin|update)\(.*\)|.*std::(clamp|min|max)<unsigned long>.*)( \[clone .*])? "$name" | tee digest
-timeout 3 "./$name"
-echo "GZ12 replay passed"
- code; then exit 1; fi
+cat >expected <<'EOF'
+(anonymous namespace)::check()
+(anonymous namespace)::replay((anonymous namespace)::Sample const (&) [4])
+Hal::abort(char const*)
+Espfc::Utils::Sma<float, 2ul>::begin(unsigned long)
+Espfc::Utils::Sma<float, 2ul>::update(float const&)
+Espfc::Utils::Sma<float, 2ul>::Sma()
+Espfc::Utils::Sma<float, 2ul>::Sma()
+Espfc::Utils::Timer::setInterval(unsigned int)
+Espfc::Utils::Timer::check(unsigned int)
+Espfc::Utils::Timer::check()
+Espfc::Utils::Timer::update(unsigned int)
+Espfc::Utils::Timer::Timer()
+Espfc::Utils::Timer::Timer()
+unsigned long const& std::max<unsigned long>(unsigned long const&, unsigned long const&)
+unsigned long const& std::min<unsigned long>(unsigned long const&, unsigned long const&)
+unsigned long const& std::clamp<unsigned long>(unsigned long const&, unsigned long const&, unsigned long const&)
+_start
+micros
+EOF
+diff -u <(sort expected) <(sort code)
 sha256sum "$name" | tee digest
 timeout 3 "./$name"
 echo "GZ12 replay passed"
