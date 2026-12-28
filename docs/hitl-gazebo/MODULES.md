@@ -2,7 +2,7 @@
 
 [Architecture](ARCHITECTURE.md) · [Design receipt](https://github.com/Deepak7769/ESP-FC/commit/e890b2b68630eccf6576ab1be7461ac6806c49a2)
 
-GZ-00 through GZ-06 are complete within the passive bench scope. GZ-07 has not started. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
+GZ-00 through GZ-07 are complete within the passive bench scope. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
 
 | ID and title | State | Requires | Goal and deliverables | Acceptance criteria | Completion gate |
 |---|---|---|---|---|---|
@@ -13,7 +13,7 @@ GZ-00 through GZ-06 are complete within the passive bench scope. GZ-07 has not s
 | GZ-04 Virtual F450 and sensors | Complete | 03 | Represent passive aircraft in worlds/bench.sdf and models/f450/model.sdf | Check gravity, axes, rotor labels, stationary readings and sample timestamps against declared tolerances. Label assumed mass and inertia | Save reference traces and uncertainty table. No physical fidelity claim |
 | GZ-05 Simulator interface and mock endpoint | Complete (passive indicator) | 04 | Specify messages and replay fixtures in interface/contract.md and fixtures/session.jsonl | Match steps and digest. Inject corrupt, stale, repeated, nonfinite and late responses plus bridge loss. Verify model-side expiry and zero virtual demand | All fault traces show latched stop and fresh-session recovery only |
 | GZ-06 Telemetry and replay | Complete (passive dataset) | 05 | Capture truth, samples and response separately in telemetry/schema.json and tests/replay.md | Verify timestamps, loss counters, timing distributions and replay tolerance. Saturate observer queue and disconnect consumer | Publish measured timing budget, drops and replay comparison. Block if observer stalls simulation |
-| GZ-07 Read-only dashboard | Planned | 06 | Visualize session in ui/index.html and tests/dashboard.md | Show mock identity, units, validity, age, stop cause and digest. Freeze stream and verify stale warning. Inspect for command routes | Save normal and failed screenshots plus read-only audit |
+| GZ-07 Read-only dashboard | Complete (offline replay) | 06 | Visualize session in ui/index.html and tests/dashboard.md | Show mock identity, units, validity, age, stop cause and digest. Freeze stream and verify stale warning. Inspect for command routes | Save normal and failed screenshots plus read-only audit |
 | GZ-08 Portability and regression | Planned | 07 | Separate platform launchers from shared scenarios in tests/matrix.md and tests/regression.json | Repeat seeded scenarios after clean restart and compare with reference traces. Record platform-specific graphics and timing differences | Require primary environment pass. Mark untested platforms explicitly and withhold portability claims until second environment passes |
 | GZ-09 Operator guide and readiness review | Planned | 08 | Package reproducible walkthrough, cleanup and evidence in README.md and evidence/index.md | Independent walkthrough covers startup, stop, fault recovery, replay and shutdown with hardware absent | Record bench-only verdict and remaining gaps. Physical HITL remains blocked under separate review |
 
@@ -106,3 +106,26 @@ Local SHA-256 pins (results includes instrumented world and eight stream hashes)
 - telemetry/schema.json `0bb1c51ec8f8d56e74bf5e763575f1816464e9b8fc187dc71e94341799ece8b2`
 - tests/replay.md `13c4f4b34be478dd1515ff2f24622083132966bdd68f10d1297eb0079158b9cd`
 - evidence/GZ-06/results.json `091b90ea7f56e491a023ff29578aeb3c6c8bf1b7acc98d5a08dd9a9e826b5bbf`
+
+
+## GZ-07 gate — passive replay only
+
+Local ui/pack.cjs verified the pinned GZ-06 receipt and four run A stream hashes. Joined 1,280 records into 320 frames. ui/index.html displays mock identity, manifest SHA-256, validity, age, stop cause, SI sensor values, altitude history, separate truth and recorded observer statistics.
+
+Ran node ui/pack.cjs and node tests/dashboard.cjs. Initial browser stalls tripped stale. After adjusting canvas options, default headless Chrome 159.0.8154.113 passed offline. Inspected all three 1120 × 850 screenshots in evidence/GZ-07. Normal step 105, clean end 320 at 3.2 s, injected 850 ms delay after step 120. Stale observed at 271 ms (250 ms display threshold), failed screenshot at 296 ms. Readings cleared and stayed invalid after late delivery. Browser scheduling can delay or trigger warnings.
+
+Read-only audit in tests/dashboard.md. Source review found no command or device routes. CSP blocks connections and forms. Six local page requests across two loads, only HTML and two local scripts, no page errors. Failed view fit 390 CSS px. No live controller, powered model or hardware verification.
+
+Local SHA-256 pins
+
+```
+dashboard.js ded9b92ca60045f4d9bd4c7c020f3709701574ab4de078ef17929107ff0375e9
+index.html 06ac6e430a131255a4cf152ad77886a2f44893f04cc731d23e9557a0f125cb68
+pack.cjs cc941a604c9ee7f82c2e3b1c05d538265e942593a147dc2cf9f57dc3015e367a
+replay.js d4c1cf0fbd880df17c809d6bc0e10d7918e4626c2757a34dce20c2783b74c737
+dashboard.cjs efbe9562053994f30308e0f5414548ee246e50eea3412a4f0e9d5ce30b61e96b
+dashboard.md bde1183ebbd1b592deda8ea475816dbd78cf3c8afeb5e99bbad09cf937cb41b9
+end.png 75395d0d16278c36f5035e40be5bc23de090500903a7fcfca39b596224750693
+failed.png 6ec7218e673963a9cc5000890689743805953bda482f3ff7b6ecfd46933a6366
+normal.png 670197765029b8d52b2f99cd56cf71e2e25513ca3814a3c6b7d91c1202c073ea
+```
