@@ -160,6 +160,18 @@ jobs:
           if grep -E ':\s+((sysenter|int|in|out|ins|outs)[bwlq]?\b|.*(call|jmp)\w*\s+\*)' assembly; then exit 1; fi
           grep -B5 syscall assembly
           sha256sum deps symbols assembly probe | tee manifest
+          cat >reviewed <<'EOF'
+          ca418488be61a95e29cde8427692806992bae9cef3f89976cb3c15e4d9473786  deps
+          9b245ebd9847ad91cafeffdb8ca8cda791685a934b1af3c4e06e6fd7e5c82179  symbols
+          8a74db059608f347c2c0cf9e71570ccd202f6f818176e82c456e20fc0ec8c292  assembly
+          763d552493dd0eb731f9d792e8d5c89e493c15896a9155b42e3d02e253e18ab8  probe
+          EOF
+          diff -u reviewed manifest
+          sha256sum --check reviewed
+          chmod u+x probe
+          timeout 3 ./probe
+          chmod a-x probe
+          echo 'Matrix passed'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
