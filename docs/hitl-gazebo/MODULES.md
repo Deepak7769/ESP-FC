@@ -2,7 +2,7 @@
 
 [Architecture](ARCHITECTURE.md) · [Design receipt](https://github.com/Deepak7769/ESP-FC/commit/e890b2b68630eccf6576ab1be7461ac6806c49a2)
 
-GZ-00 through GZ-05 are complete within the passive bench scope. GZ-06 has not started. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
+GZ-00 through GZ-06 are complete within the passive bench scope. GZ-07 has not started. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
 
 | ID and title | State | Requires | Goal and deliverables | Acceptance criteria | Completion gate |
 |---|---|---|---|---|---|
@@ -12,7 +12,7 @@ GZ-00 through GZ-05 are complete within the passive bench scope. GZ-06 has not s
 | GZ-03 Scenario configuration | Complete | 02 | Establish one validated source in config/schema.json and config/f450.json | Resolve one digest across consumers. Reject invalid units, missing provenance, duplicate rotor IDs and mismatches | Archive valid manifest and rejection report |
 | GZ-04 Virtual F450 and sensors | Complete | 03 | Represent passive aircraft in worlds/bench.sdf and models/f450/model.sdf | Check gravity, axes, rotor labels, stationary readings and sample timestamps against declared tolerances. Label assumed mass and inertia | Save reference traces and uncertainty table. No physical fidelity claim |
 | GZ-05 Simulator interface and mock endpoint | Complete (passive indicator) | 04 | Specify messages and replay fixtures in interface/contract.md and fixtures/session.jsonl | Match steps and digest. Inject corrupt, stale, repeated, nonfinite and late responses plus bridge loss. Verify model-side expiry and zero virtual demand | All fault traces show latched stop and fresh-session recovery only |
-| GZ-06 Telemetry and replay | Planned | 05 | Capture truth, samples and response separately in telemetry/schema.json and tests/replay.md | Verify timestamps, loss counters, timing distributions and replay tolerance. Saturate observer queue and disconnect consumer | Publish measured timing budget, drops and replay comparison. Block if observer stalls simulation |
+| GZ-06 Telemetry and replay | Complete (passive dataset) | 05 | Capture truth, samples and response separately in telemetry/schema.json and tests/replay.md | Verify timestamps, loss counters, timing distributions and replay tolerance. Saturate observer queue and disconnect consumer | Publish measured timing budget, drops and replay comparison. Block if observer stalls simulation |
 | GZ-07 Read-only dashboard | Planned | 06 | Visualize session in ui/index.html and tests/dashboard.md | Show mock identity, units, validity, age, stop cause and digest. Freeze stream and verify stale warning. Inspect for command routes | Save normal and failed screenshots plus read-only audit |
 | GZ-08 Portability and regression | Planned | 07 | Separate platform launchers from shared scenarios in tests/matrix.md and tests/regression.json | Repeat seeded scenarios after clean restart and compare with reference traces. Record platform-specific graphics and timing differences | Require primary environment pass. Mark untested platforms explicitly and withhold portability claims until second environment passes |
 | GZ-09 Operator guide and readiness review | Planned | 08 | Package reproducible walkthrough, cleanup and evidence in README.md and evidence/index.md | Independent walkthrough covers startup, stop, fault recovery, replay and shutdown with hardware absent | Record bench-only verdict and remaining gaps. Physical HITL remains blocked under separate review |
@@ -79,3 +79,30 @@ Local SHA-256 records
 ## GZ-05 completion · PASS (passive indicator only)
 
 [Gazebo model trace and verification](GZ05-model.md) committed at 3a0975b7a39f8df1d00afe9bdc4edaa0cfabe29e. Prior offline evidence hashes unchanged. In Jetty 10.8.0 a model-attached system on a static F450 independently expired its dummy state at 150.032340 ms from request after sender exit. Zero persisted through silence, replay and reused ID. Fresh B recovered, explicit disconnect cleared B, fresh C recovered and a duplicate cleared C. Server exited cleanly. This closes the model expiry gap for non-actuating mock state only. No live controller, powered model or hardware validation.
+
+## GZ-06 receipt · 2026-12-28 · PASS (passive dataset only)
+
+Follows GZ-05 model evidence 3a0975b7a39f8df1d00afe9bdc4edaa0cfabe29e. Local entry point from HITL Simulation
+
+~~~powershell
+wsl.exe -d GZ01-Noble --exec unshare -n -- sh -ec 'ip link set lo up; exec runuser -u gzsim -- env -i HOME=/home/gzsim PATH=/usr/bin:/bin GZ_IP=127.0.0.1 GZ_PARTITION=gz06 python3 -B telemetry/capture.py'
+~~~
+
+Jetty 10.8.0, isolated loopback, non-root, two seed-42 starts of passive GZ-04 bench with PosePublisher added. Scene stream initially missed grid points. Per-model stamps resolved this. Each run recorded 320 each of ENU pose, FLU IMU and altimeter, then 320 offline GZ-05 dummy replies via fixture endpoint and Sink, final stop end at zero. Eight separate JSONL files validated and reread. Exact 10–3200 ms grid at 10 ms intervals, increasing host monotonic times per stream. Maximum absolute A/B component error and sensor/reference error 0 against 1e-6 tolerance. Independent z minus 0.24 m vs altimeter max 9.889522220030145e-7 m. Exact framed fixture match.
+
+Each run captured 960/960 live records in 1024 slots. Undrained stress queue retained 8, dropped 472 full and 480 disconnected (in-process disconnect after offer 480). Both reached 3200 steps and exited cleanly. Measured p50/p95/p99/max ns
+
+| Metric | A | B |
+|---|---|---|
+| Both queue offers with bookkeeping, budget <10000000 | 960/4535/6642/52299 | 960/4591/6512/59633 |
+| Truth arrival interval | 9996399/10203557/10242498/10346123 | 10002344/10225480/10350727/10416181 |
+| Offline mock round trip | 59102/105090/209432/288541 | 59919/97572/165069/771724 |
+
+Observed simulated/wall ratios 1.000050 and 0.999991 over 3.19 s simulated. No observed observer stall. Short diagnostic trials only. No live controller, physical transport disconnect, actuation, hardware or real-time readiness claim.
+
+Local SHA-256 pins (results includes instrumented world and eight stream hashes)
+
+- telemetry/capture.py `507715bbbe3c9b6d9f6116f7921302c819f39e7a2361d34a63f749287e700653`
+- telemetry/schema.json `0bb1c51ec8f8d56e74bf5e763575f1816464e9b8fc187dc71e94341799ece8b2`
+- tests/replay.md `13c4f4b34be478dd1515ff2f24622083132966bdd68f10d1297eb0079158b9cd`
+- evidence/GZ-06/results.json `091b90ea7f56e491a023ff29578aeb3c6c8bf1b7acc98d5a08dd9a9e826b5bbf`
