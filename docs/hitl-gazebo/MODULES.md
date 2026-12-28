@@ -2,13 +2,13 @@
 
 [Architecture](ARCHITECTURE.md) · [Design receipt](https://github.com/Deepak7769/ESP-FC/commit/e890b2b68630eccf6576ab1be7461ac6806c49a2)
 
-GZ-00 and GZ-01 are complete. Next is GZ-02, pending a separate start instruction. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
+GZ-00 through GZ-02 are complete. Next is GZ-03, pending a separate start instruction. Each module requires all preceding gates. File names after GZ-00 are proposed relative to Downloads/HITL Simulation. Keep durable design and progress here on hitl-gazebo-modular. Never put firmware in the simulator workspace.
 
 | ID and title | State | Requires | Goal and deliverables | Acceptance criteria | Completion gate |
 |---|---|---|---|---|---|
 | GZ-00 Architecture | Complete | Master baseline | Define boundaries and roadmap in ARCHITECTURE.md and MODULES.md | Pinned source, setup alternatives, dependencies and safety limits documented | Both documents readable on branch with Markdown-only diff |
 | GZ-01 Gazebo setup in Downloads | Complete | 00 | Establish isolated environment, setup guide, launcher and version record in setup/README.md, setup/start.ps1, evidence/environment.txt | Record Windows build, CPU, capacity, WSL and GPU readiness or supported fallback. Launch stock empty world from quoted workspace path, advance clock, pause, close and relaunch without devices | Save versions, two launch logs and GUI evidence. Block on rendering or path failure |
-| GZ-02 Bench isolation and stop behavior | Planned | 01 | Constrain runtime with safety/policy.yaml and tests/isolation.md | Audit device access, network exposure and plugins. Exercise stopped startup, timeout, crash and restart with dummy data | Record negative tests proving no device route and no automatic resume |
+| GZ-02 Bench isolation and stop behavior | Complete | 01 | Constrain runtime with safety/policy.yaml and tests/isolation.md | Audit device access, network exposure and plugins. Exercise stopped startup, timeout, crash and restart with dummy data | Record negative tests proving no device route and no automatic resume |
 | GZ-03 Scenario configuration | Planned | 02 | Establish one validated source in config/schema.json and config/f450.json | Resolve one digest across consumers. Reject invalid units, missing provenance, duplicate rotor IDs and mismatches | Archive valid manifest and rejection report |
 | GZ-04 Virtual F450 and sensors | Planned | 03 | Represent passive aircraft in worlds/bench.sdf and models/f450/model.sdf | Check gravity, axes, rotor labels, stationary readings and sample timestamps against declared tolerances. Label assumed mass and inertia | Save reference traces and uncertainty table. No physical fidelity claim |
 | GZ-05 Simulator interface and mock endpoint | Planned | 04 | Specify messages and replay fixtures in interface/contract.md and fixtures/session.jsonl | Match steps and digest. Inject corrupt, stale, repeated, nonfinite and late responses plus bridge loss. Verify model-side expiry and zero virtual demand | All fault traces show latched stop and fresh-session recovery only |
@@ -31,3 +31,14 @@ Ran `./setup/start.ps1 -Verify` twice from the quoted Downloads workspace. Stock
 | evidence/20261228T104924Z | 0.892 → 2.551 | 3.002 → 3.002 |
 
 Local launch.log, gazebo.log, gui.png, control replies and raw clock samples per run. Local evidence/environment.txt includes setup and evidence hashes. Its SHA-256 is `f2acc5fc6a3b2cabd921813e88d972d46a5d77ae83c2f9f7ef00ddd65b5f0780`. Earlier diagnostics excluded after fixing WSL argument forwarding and interrupting the whole Gazebo process group. No hardware, firmware or subsequent module work.
+
+## GZ-02 receipt · 2026-12-28 · PASS (isolated dummy only)
+
+After [GZ-01](https://github.com/Deepak7769/ESP-FC/commit/1a5fe7368909161b50f13968441a1c71e98d4739), two cold runs printed PASS GZ-02. GZ01-Noble, unprivileged private network namespace, only loopback down, no TCP/UDP endpoints. No Gazebo plugins loaded. Both workers per run retained only anonymous pipes. Seccomp denied /dev/null, file open and INET/Unix socket creation with EPERM.
+
+Startup zero. Withheld reply and idle expired to zero. SIGKILL at dummy 0.25 produced EOF and zero, exit -9. Restart stayed stopped, stale tokens rejected, explicit new session required. Invalid input stopped again.
+
+Scope and deviations — executable test embedded in Markdown. Trusted supervisor, worker-only syscall filter. 150 ms fixture only. No Gazebo integration, hardware or firmware. Launcher and namespace diagnostics excluded. Local SHA-256 receipts follow.
+
+- safety/policy.yaml `84ad57a9676a387b727c6d83782864a036bd021a011cd7431113b96cacf31fc3`
+- tests/isolation.md `6a49f625d238b8518d491ba56c97ba10ff196ee19cb606cc22e53737064fa19a`
