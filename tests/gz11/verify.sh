@@ -14,7 +14,7 @@ done
 mkdir -p "$dir"
 build=$(mktemp -d "$dir/run.XXXXXX")
 echo "Target $name in $build"
-compiler=(env -i PATH=/usr/bin:/bin /usr/bin/g++ -std=c++17 -O1 -fno-inline -ffreestanding -fno-pie
+compiler=(env -i PATH=/usr/bin:/bin /usr/bin/g++ -std=c++17 -O1 -fno-inline -nostdlib -fno-pie
           -fno-stack-protector -fno-exceptions -fno-rtti -Wall -Wextra -Werror)
 for flag in absent ARDUINO ESP_PLATFORM ESP32 ESP32S2 ESP32S3 ESP32C3 ARCH_RP2040 ARCH_RP2350 PLATFORMIO UNIT_TEST ESPFC_PRODUCTION; do
   args=()
