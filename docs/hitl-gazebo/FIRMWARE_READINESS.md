@@ -1,6 +1,6 @@
 # Gazebo firmware integration readiness
 
-Reviewed [a416493](https://github.com/Deepak7769/ESP-FC/blob/a41649334b787cf5191f96987bb07f3cd3efc470/docs/hitl-gazebo/MODULES.md) on `hitl-gazebo-modular`. Architecture review only. **Proceed with disconnected design. Closed-loop testing and hardware use remain blocked.** GZ-10 and GZ-11 evidence follows. Later gates remain unverified.
+Reviewed [a416493](https://github.com/Deepak7769/ESP-FC/blob/a41649334b787cf5191f96987bb07f3cd3efc470/docs/hitl-gazebo/MODULES.md) on `hitl-gazebo-modular`. Architecture review only. **Proceed with disconnected design. Closed-loop testing and hardware use remain blocked.** GZ-10 and GZ-11 passed within scope. GZ-12 has partial evidence only.
 
 ## What is missing
 
@@ -38,6 +38,20 @@ Audit at [2daba0a](https://github.com/Deepak7769/ESP-FC/tree/2daba0a8dbeee7d96d7
 - None of these translation units or their startup hooks belong to the probe. Its only project header is Utils/Math.hpp. It exercises deadband with a synthetic tick and checks refusal before and during a synthetic fault and after memory reset. No output values, backend, transport or persistent settings exist.
 
 This receipt applies only to the inspected binary and build recipe. It does not exercise production startup, recovery, sensor processing, control or mixer behavior. Any expanded link requires fresh isolation evidence. No simulator, board or physical I/O was tested. GZ-12 and later gates remain unaccepted.
+
+## GZ-12 firmware replay
+
+**PARTIAL. Component replay passed. Full gate remains blocked.** [Revision c76197f](https://github.com/Deepak7769/ESP-FC/commit/c76197fadd9609258ebc0bdd0ec2244434267bd3) passed [Actions job 161725953207](https://github.com/Deepak7769/ESP-FC/actions/runs/52294519860/job/161725953207). [Fresh link evidence](https://github.com/Deepak7769/ESP-FC/actions/runs/52294519860/artifacts/18049687620) for espfc-gz12-host-only-v1, SHA-256 `f0e87957c2c6823de12f224c04fa28693873a63fc5e3ee2077f1b85ba2470173`. Run 52294434541 stopped before execution on a shell quoting error. The passing revision compares complete code symbol signatures.
+
+[Replay](../../tests/gz12/replay.cpp) embeds a separate synthetic scalar capture. GZ-10 has position only. Steps 0–3 at 0, 500, 1000, 2000 µs carry 2, 8, −4, 6 rad/s. Test micros() returns recorded time and Hal::abort traps. Actual [Timer::check](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Utils/Timer.cpp) at 1000 µs skips step 1. The real [Sma](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Utils/Sma.ipp) with a zero-filled two-sample window returns 1, −1, 1 rad/s in memory. Two fresh passes check timestamps, deltas, iteration count and values. Duplicate and skipped steps and equal and reversed times fail before processing. These are test parameters only.
+
+[Verifier](../../tests/gz12/verify.sh) rejected four environment settings, an extra target, missing host identity and eleven conflicting defines. Project dependencies were replay.cpp, Timer.cpp/.hpp, Sma.ipp/.hpp and Hal Board/FastCode/Time headers. Static ld listed only replay.o. No unresolved symbols, interpreter or dynamic section. Disassembly showed one syscall, exit (60). No device implementation, startup, serial, radio or output backend linked.
+
+### Remaining boundary
+
+- [GyroSensor](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Sensor/GyroSensor.cpp#L229-L236) uses Sma conditionally on vector data. Scalar replay excludes acquisition, alignment and the full filter chain. [SensorManager](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/SensorManager.cpp#L14-L81) initializes devices alongside fusion. The recording lacks valid multi-axis gyro and accelerometer state for estimation.
+- [Scheduled control](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Espfc.cpp#L95-L181) depends on timer synchronization, gyro health, preLoop and controller acceptance. The harness exercises Timer::check only. It supplies no initialized model or fabricated readiness. Controller and estimator were excluded.
+- [Mixer startup](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Output/Mixer.cpp#L13-L66) binds drivers and [output](https://github.com/Deepak7769/ESP-FC/blob/c76197fadd9609258ebc0bdd0ec2244434267bd3/lib/Espfc/src/Output/Mixer.cpp#L310-L357) applies physical writes. No isolated memory sink for this path was verified. No dummy mixer, production edits, Gazebo session, board or actuation. Later gates remain closed.
 
 ## Sequential gates
 
