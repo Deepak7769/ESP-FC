@@ -1,0 +1,37 @@
+name: GZ-12 isolated estimator
+on:
+  push:
+    branches: [hitl-gazebo-modular]
+    paths:
+      - 'tests/gz12/**'
+      - '.github/workflows/gz12-estimator.yml'
+      - 'lib/AHRS/src/**'
+      - 'lib/Espfc/src/Utils/Timer.*'
+      - 'lib/Hal/include/Hal/**'
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exclusions and replay
+        run: |
+          for setting in ESP32=1 ARDUINO=1 PLATFORMIO_ENV=esp32 CXXFLAGS=-DUNIT_TEST; do
+            rc=0
+            env "$setting" bash tests/gz12/verify-estimator.sh espfc-gz12-estimator-v1 || rc=$?
+            test "$rc" = 64
+          done
+          rc=0
+          bash tests/gz12/verify-estimator.sh espfc-gz12-estimator-v1 esp32 || rc=$?
+          test "$rc" = 64
+          bash tests/gz12/verify-estimator.sh espfc-gz12-estimator-v1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gz12-estimator-link-evidence
+          path: out/gz12-estimator
+          if-no-files-found: error
