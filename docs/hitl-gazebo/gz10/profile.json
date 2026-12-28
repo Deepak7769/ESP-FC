@@ -1,0 +1,15 @@
+{
+  "profile": "gz10-static-v1",
+  "source": "synthetic",
+  "world": "ENU",
+  "body": "FLU",
+  "rotors": [
+    "front-left",
+    "front-right",
+    "rear-left",
+    "rear-right"
+  ],
+  "position_unit": "m",
+  "time_unit": "ns",
+  "step_ns": 1000000
+}

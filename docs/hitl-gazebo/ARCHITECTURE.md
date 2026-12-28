@@ -22,3 +22,17 @@ Use the existing Windows Downloads folder named **HITL Simulation** for simulato
 - Use host monotonic time for liveness, simulation time for plots. On timeout, disconnect, invalid data, duplicate, pause or reset, clear pending input, invalidate session and latch stopped. Enforce expiry inside the model as well as the bridge. Require explicit fresh start. Never replay the last response. Define deadlines from measured host timing before interactive use.
 - A bounded observer queue feeds logs and a read-only UI. Show source, freshness, drops, latency, real-time factor (simulated seconds per wall second), stop reason and configuration identity. Observer failure must never stall physics or grant command authority. Compare replay within recorded tolerances.
 - Physical controller stays disconnected and unpowered. No device access, radio, arming, flashing, motor tests, ESCs, servos, propulsion power or propellers. Any future physical phase needs separate owner authorization, independent review of output exclusion across boot, reset and faults, physical isolation and measured evidence. Stop if any proof is missing. Simulation cannot certify flight readiness.
+
+## GZ-10 | Disconnected observation contract v1
+
+[Profile](gz10/profile.json) and [reference capture](gz10/reference.jsonl) define a closed host conformance test. No simulator, live session, firmware, device, response or command channel participates. The synthetic source supplies one stationary marker. Rotor names identify corners in body coordinates only, with no output mapping.
+
+World XYZ means east, north, up. Body XYZ means forward, left, up. Both frames are right-handed. Position is world XYZ in metres. The two valid samples share session static-01 and the Git blob ID of the exact profile bytes (UTF-8, LF, final newline). This digest identifies the test configuration only. Simulation time starts at zero and advances 1,000,000 ns per step. Require steps 0 then 1 exactly once. Valid means the entire position is present and usable. Invalid or missing data rejects the whole capture.
+
+[Validator and mutation tests](gz10/contract.cjs) compare both complete texts against independently constructed canonical strings before accepting anything. Preserve field order, two-space profile indentation and compact JSON lines including final LF. This deliberately rejects even equivalent alternate encodings, duplicate keys and unknown fields. Use Git blob text without checkout newline conversion. Only this reference session and these values qualify. A changed profile needs a separately reviewed contract. No general log import or live freshness guarantee.
+
+Host check from repository root with Node.js on LF files
+
+```sh
+node docs/hitl-gazebo/gz10/contract.cjs
+```
