@@ -81,6 +81,15 @@ Keep the full gate closed. A separate design review would need to establish a dr
 
 **Regression coverage.** Retain GZ-11 isolation and both GZ-12 jobs unchanged. Keep [native tests](https://github.com/Deepak7769/ESP-FC/blob/992fc9abde8049c231be5ab3bab3397903b6570d/test/test_fc/test_fc.cpp#L2332-L2367) for fusion, freshness, calibration, invalid gyro, stale control, final write rejection and latched faults. Preserve the [PlatformIO matrix](https://github.com/Deepak7769/ESP-FC/blob/992fc9abde8049c231be5ab3bab3397903b6570d/.github/workflows/platformio.yml#L25-L41) of native plus esp32, esp32s3, esp32c3, rp2040 and rp2350. S2 stays frozen. This review ran no builds or tests.
 
+### GZ-12 construction-only Model audit
+
+**BLOCKED before execution.** [Revision 49acb61](https://github.com/Deepak7769/ESP-FC/commit/49acb61de3c9f2e75f442d85f124298837930e92) failed [Actions job 161735184513](https://github.com/Deepak7769/ESP-FC/actions/runs/52297298644/job/161735184513). [Evidence archive](https://github.com/Deepak7769/ESP-FC/actions/runs/52297298644/artifacts/18049768825) contains include traces and diagnostic object, symbols, relocations, disassembly and failed link records. The [probe](https://github.com/Deepak7769/ESP-FC/blob/49acb61de3c9f2e75f442d85f124298837930e92/tests/gz12/model.cpp) requests default construction only. The [workflow](https://github.com/Deepak7769/ESP-FC/blob/49acb61de3c9f2e75f442d85f124298837930e92/.github/workflows/gz12-model.yml) never invokes probe code. This revision reports actual compile and link failures instead of the initial run's unconditional failure.
+
+- Standalone host compilation stopped at [Target.h:16](https://github.com/Deepak7769/ESP-FC/blob/49acb61de3c9f2e75f442d85f124298837930e92/lib/Espfc/src/Target/Target.h#L16) and [Serial.hpp:17](https://github.com/Deepak7769/ESP-FC/blob/49acb61de3c9f2e75f442d85f124298837930e92/lib/Hal/include/Hal/Serial.hpp#L17). Neither accepts this host profile.
+- A separate compile-only UNIT_TEST diagnostic produced model.o with SHA-256 `44170ae52b962add2cdcf0f047531f19172a16cc0f89ad9b89b69dc9f0eeffca`. Direct static linking with only this object failed. Its ten undefined symbols were memset and constructors for FilterConfig, Stats, Timer, Filter, Logger, MspMessage, MspResponse, StatusLed and Pid. These references do not establish device activity or safe isolation.
+
+No executable was available for final binary audit. No construction ran. Do not credit this diagnostic as a host target. A separate review would need to resolve host profile selection and inspect the transitive constructor dependencies before any expanded link. Existing component evidence remains scoped to its own binaries. GZ-12 stays partial.
+
 ## Sequential gates
 
 Require recorded evidence for each gate before advancing. Keep firmware in the repository and simulator assets in the existing simulator workspace.
