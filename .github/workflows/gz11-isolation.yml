@@ -1,0 +1,37 @@
+name: GZ11 host isolation
+on:
+  push:
+    branches: [hitl-gazebo-modular]
+    paths:
+      - tests/gz11/**
+      - lib/Espfc/src/Utils/Math.hpp
+      - .github/workflows/gz11-isolation.yml
+permissions:
+  contents: read
+jobs:
+  isolation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check configuration, link and host probe
+        run: |
+          set -eu
+          git rev-parse HEAD
+          g++ --version
+          for setting in ESP32=1 PLATFORMIO_ENV=esp32 CXXFLAGS=-DARDUINO LDFLAGS=driver.o; do
+            rc=0
+            env "$setting" bash tests/gz11/verify.sh espfc-gz11-host-only-v1 || rc=$?
+            test "$rc" = 64
+          done
+          rc=0
+          bash tests/gz11/verify.sh espfc-gz11-host-only-v1 esp32 || rc=$?
+          test "$rc" = 64
+          bash tests/gz11/verify.sh espfc-gz11-host-only-v1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: espfc-gz11-host-only-v1-${{ github.sha }}
+          path: out/gz11/
+          if-no-files-found: error
