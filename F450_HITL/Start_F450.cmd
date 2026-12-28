@@ -1,5 +1,9 @@
 @echo off
 setlocal
+set "F450_SIM_MODE=virtual"
+set "F450_HITL_PORT="
+set "F450_PID_PROFILE="
+set "F450_PID_READBACK="
 
 title ESP-FC F450 - Virtual Simulation
 

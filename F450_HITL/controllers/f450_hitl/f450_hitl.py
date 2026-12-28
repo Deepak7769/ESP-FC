@@ -11,6 +11,7 @@ from configuration import (
 
 from flight_controls import FlightControls
 from motors import VirtualMotors
+from observer import Observer
 
 from protocol import (
     ProtocolError,
@@ -86,6 +87,7 @@ def main():
     keyboard.enable(STEP_MS)
 
     endpoint = None
+    observer = Observer(mode)
 
     sequence = 0
     simulation_time = 0
@@ -205,6 +207,8 @@ def main():
                     outputs,
                 )
 
+            observer.sample(sensor_packet, controller_time)
+
             if mode == "virtual" and sequence % 250 == 0:
                 position = aircraft.getPosition()
 
@@ -232,6 +236,7 @@ def main():
         controls.stop()
         motors.stop()
 
+        observer.post({"error": str(error)})
         print(f"SIMULATION FAULT: {error}")
 
         robot.simulationSetMode(
@@ -241,6 +246,7 @@ def main():
         raise
 
     finally:
+        observer.close()
         controls.stop()
         motors.stop()
 
