@@ -35,7 +35,7 @@ expected = ['tests/gz12/replay.cpp'] + ['lib/Espfc/src/Utils/' + f for f in
 if sorted(map(normpath, deps)) != sorted(expected):
     raise SystemExit('Unexpected project dependencies')
 PY
-env -i PATH=/usr/bin:/bin /usr/bin/ld --gc-sections -static -e _start -Map=link.map -t -o "$name" replay.o >linked
+env -i PATH=/usr/bin:/bin /usr/bin/ld --gc-sections --undefined=gz12_identity -static -e _start -Map=link.map -t -o "$name" replay.o >linked
 cat linked
 [[ $(cat linked) == replay.o ]]
 [[ -z $(nm -u "$name") ]]
