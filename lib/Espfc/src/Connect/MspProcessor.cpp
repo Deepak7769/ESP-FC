@@ -1,6 +1,7 @@
 #include "Connect/MspProcessor.hpp"
 #include "Connect/Vtx.hpp"
 #include "Hal/Board.hpp"
+#include "Hal/Time.hpp"
 #include "Hardware.hpp"
 #include "Model.hpp"
 #include "Stream/Printer.hpp"
@@ -2075,7 +2076,7 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       break;
 
     case MSP_RAW_GPS:
-      r.writeU8(_model.state.gps.fixType > 2);       // STATE(GPS_FIX));
+      r.writeU8(_model.gpsDiagnosticReady(micros()) ? 1 : 0);
       r.writeU8(_model.state.gps.numSats);           // numSat
       r.writeU32(_model.state.gps.location.raw.lat); // lat
       r.writeU32(_model.state.gps.location.raw.lon); // lon

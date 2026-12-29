@@ -785,6 +785,17 @@ void test_cli_group12_resources()
   TEST_ASSERT_NOT_EQUAL(
       std::string::npos,
       result.find("Telemetry load (%): "));
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("GPS processing load (%): "));
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("GPS processing frequency (Hz): "));
+
+  TEST_ASSERT_NOT_EQUAL(
+      std::string::npos,
+      result.find("Mean GPS processing (us): N/A"));
 
   TEST_ASSERT_NOT_EQUAL(
       std::string::npos,
@@ -820,11 +831,76 @@ void test_cli_group12_observed_loop_period()
       result.find("Last PID scheduler period (us): 1012"));
 }
 
+void test_cli_group13_gps_diagnostics()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(3000000UL);
+
+  Model model;
+  Cli cli{model};
+  CliCmd cmd;
+
+  cli.process('#', cmd, printer);
+
+  auto readGps = [&]()
+  {
+    stream.flush();
+
+    for (char c : std::string("gps\n"))
+    {
+      cli.process(c, cmd, printer);
+    }
+
+    return stream.str();
+  };
+
+  model.config.featureMask &= ~Espfc::FEATURE_GPS;
+
+  TEST_ASSERT_TRUE(
+      readGps().find("DISABLED") != std::string::npos);
+
+  model.config.featureMask |= Espfc::FEATURE_GPS;
+
+  auto& gps = model.state.gps;
+
+  gps.present = true;
+
+  TEST_ASSERT_TRUE(
+      readGps().find("NO POSITION SAMPLE") != std::string::npos);
+
+  gps.diagnosticSampleSeen = true;
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.lastMsgTs = 1000000u;
+
+  TEST_ASSERT_TRUE(
+      readGps().find("STALE") != std::string::npos);
+
+  gps.lastMsgTs = 2999900u;
+  gps.interval = 0;
+  gps.homeSet = true;
+  gps.distanceToHome = 10.0f;
+
+  const auto result = readGps();
+
+  TEST_ASSERT_TRUE(
+      result.find("CURRENT 3D FIX") != std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Rate: N/A") != std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Dist: 10.00 m") != std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Position Hold: NOT IMPLEMENTED") !=
+      std::string::npos);
+}
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
   RUN_TEST(test_cli_group12_resources);
   RUN_TEST(test_cli_group12_observed_loop_period);
+  RUN_TEST(test_cli_group13_gps_diagnostics);
   RUN_TEST(test_cli_level_limits_follow_model);
   RUN_TEST(test_cli_health_initial);
   RUN_TEST(test_cli_health_fresh_controller);

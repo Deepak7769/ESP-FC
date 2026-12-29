@@ -117,6 +117,11 @@ public:
   {
     return state.gps.present;
   }
+  bool gpsDiagnosticReady(uint32_t now) const
+  {
+    return isFeatureActive(FEATURE_GPS) &&
+           state.gps.diagnosticValid(now);
+  }
 
   bool accelActive() const
   {

@@ -7,6 +7,7 @@
 #include "msp/msp_protocol_v2_betaflight.h"
 #include "msp/msp_protocol_v2_common.h"
 #include <Gps.hpp>
+#include <ArduinoFake.h>
 #include <Hal/Gpio.hpp>
 #include <helper_3dmath.hpp>
 #include <printf.h>
@@ -16,6 +17,7 @@
 
 using namespace Espfc;
 using namespace Espfc::Connect;
+using namespace fakeit;
 
 /*void setUp(void)
 {
@@ -687,10 +689,60 @@ void test_msp_angle_limits_and_locks()
   TEST_ASSERT_EQUAL_INT(0, model.config.boardAlignment[0]);
 }
 
+void test_group13_msp_gps_fix_indicator()
+{
+  ArduinoFakeReset();
+
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0UL);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(3000000UL);
+
+  Model model;
+  MockSerialStream serial;
+  MspProcessor msp(model);
+
+  model.config.featureMask |= FEATURE_GPS;
+
+  auto& gps = model.state.gps;
+
+  gps.present = true;
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.diagnosticSampleSeen = true;
+  gps.lastMsgTs = 2999000u;
+
+  auto checkFix = [&](uint8_t expected)
+  {
+    MspMessage m;
+    MspResponse r;
+
+    m.cmd = MSP_RAW_GPS;
+
+    msp.processCommand(m, r, serial);
+
+    TEST_ASSERT_EQUAL_UINT8(18, r.len);
+    TEST_ASSERT_EQUAL_UINT8(expected, r.data[0]);
+  };
+
+  checkFix(1);
+
+  gps.fixType = 5;
+  checkFix(0);
+
+  gps.fixType = 3;
+  gps.lastMsgTs = 1000000u;
+  checkFix(0);
+
+  gps.lastMsgTs = 2999000u;
+  gps.diagnosticInvalidLlh = true;
+  checkFix(0);
+
+  ArduinoFakeReset();
+}
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
   RUN_TEST(test_msp_angle_limits_and_locks);
+  RUN_TEST(test_group13_msp_gps_fix_indicator);
   RUN_TEST(test_msp_set_cf_serial_config_known_port);
   RUN_TEST(test_msp_set_cf_serial_config_unknown_port_is_skipped);
   RUN_TEST(test_msp_set_cf_serial_config_invalid_size);

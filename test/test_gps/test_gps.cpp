@@ -592,6 +592,110 @@ void test_gps_sensor_mon_ver_short_payload_is_ignored()
   TEST_ASSERT_EQUAL_INT(Espfc::GPS_UNKNOWN, f.model.state.gps.support.version);
 }
 
+void test_group13_gps_diagnostic_age()
+{
+  Espfc::GpsState gps{};
+
+  TEST_ASSERT_FALSE(gps.diagnosticValid(0u));
+
+  gps.present = true;
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.diagnosticSampleSeen = true;
+  gps.lastMsgTs = 0u;
+
+  TEST_ASSERT_TRUE(gps.diagnosticValid(0u));
+  TEST_ASSERT_TRUE(gps.diagnosticValid(1999999u));
+  TEST_ASSERT_FALSE(gps.diagnosticValid(2000000u));
+
+  gps.lastMsgTs = 0xfffffff0u;
+
+  TEST_ASSERT_TRUE(gps.diagnosticValid(0x00000010u));
+
+  gps.diagnosticExpired = true;
+
+  TEST_ASSERT_FALSE(gps.diagnosticValid(0x00000010u));
+}
+
+void test_group13_gps_diagnostic_coordinates()
+{
+  Espfc::GpsState gps{};
+
+  gps.present = true;
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.diagnosticSampleSeen = true;
+
+  TEST_ASSERT_TRUE(gps.diagnosticValid(0u));
+
+  gps.location.raw.lat = 900000001;
+  TEST_ASSERT_FALSE(gps.diagnosticValid(0u));
+
+  gps.location.raw.lat = -900000000;
+  gps.location.raw.lon = 1800000000;
+  TEST_ASSERT_TRUE(gps.diagnosticValid(0u));
+
+  gps.location.raw.lon = -1800000001;
+  TEST_ASSERT_FALSE(gps.diagnosticValid(0u));
+
+  gps.location.raw.lon = 0;
+  gps.diagnosticInvalidLlh = true;
+  TEST_ASSERT_FALSE(gps.diagnosticValid(0u));
+
+  gps.diagnosticInvalidLlh = false;
+  gps.fixType = 5;
+  TEST_ASSERT_FALSE(gps.diagnosticValid(0u));
+}
+
+void test_group13_gps_repeated_measurement()
+{
+  GpsSensorFixture f;
+  Gps::UbxNavPvt92 pvt{};
+
+  pvt.fixType = 3;
+  pvt.flags.gnssFixOk = 1;
+  pvt.numSV = 9;
+  pvt.iTow = 1000;
+
+  uint8_t payload[sizeof(pvt)];
+
+  std::memcpy(payload, &pvt, sizeof(pvt));
+  f.feed(Gps::UBX_NAV_PVT, payload, sizeof(payload));
+
+  TEST_ASSERT_TRUE(f.model.state.gps.diagnosticSampleSeen);
+  TEST_ASSERT_FALSE(f.model.state.gps.diagnosticRepeated);
+  TEST_ASSERT_EQUAL_UINT32(0u, f.model.state.gps.interval);
+
+  f.feed(Gps::UBX_NAV_PVT, payload, sizeof(payload));
+
+  TEST_ASSERT_TRUE(f.model.state.gps.diagnosticRepeated);
+
+  pvt.iTow = 1200;
+  pvt.flags3.invalidLlh = 1;
+
+  std::memcpy(payload, &pvt, sizeof(pvt));
+  f.feed(Gps::UBX_NAV_PVT, payload, sizeof(payload));
+
+  TEST_ASSERT_FALSE(f.model.state.gps.diagnosticRepeated);
+  TEST_ASSERT_TRUE(f.model.state.gps.diagnosticInvalidLlh);
+}
+
+void test_group13_gps_feature_disabled()
+{
+  GpsSensorFixture f;
+  auto& gps = f.model.state.gps;
+
+  gps.present = true;
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.diagnosticSampleSeen = true;
+
+  TEST_ASSERT_TRUE(f.model.gpsDiagnosticReady(0u));
+
+  f.model.config.featureMask &= ~Espfc::FEATURE_GPS;
+
+  TEST_ASSERT_FALSE(f.model.gpsDiagnosticReady(0u));
+}
 int main()
 {
   UNITY_BEGIN();
@@ -635,6 +739,10 @@ int main()
   RUN_TEST(test_gps_sensor_cfg_val_get_key_at_wrong_offset_is_ignored);
   RUN_TEST(test_gps_sensor_cfg_val_get_short_payload_is_ignored);
   RUN_TEST(test_gps_sensor_nav_pvt_complete);
+  RUN_TEST(test_group13_gps_diagnostic_age);
+  RUN_TEST(test_group13_gps_diagnostic_coordinates);
+  RUN_TEST(test_group13_gps_repeated_measurement);
+  RUN_TEST(test_group13_gps_feature_disabled);
   RUN_TEST(test_gps_sensor_nav_pvt_short_payload_is_ignored);
   RUN_TEST(test_gps_sensor_mon_ver_detects_hardware);
   RUN_TEST(test_gps_sensor_mon_ver_short_payload_is_ignored);

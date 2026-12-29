@@ -514,8 +514,42 @@ struct GpsState
   bool frameError = false;
   bool wasLocked = false;
   bool homeSet = false;
-  uint32_t interval;
-  uint32_t lastMsgTs;
+  uint32_t interval = 0;
+  uint32_t lastMsgTs = 0;
+
+  bool diagnosticSampleSeen = false;
+  bool diagnosticRepeated = false;
+  bool diagnosticInvalidLlh = false;
+  bool diagnosticExpired = false;
+  bool diagnosticUtcValid = false;
+
+  static constexpr uint32_t DIAGNOSTIC_TIMEOUT_US = 2000000u;
+
+  bool diagnosticFresh(uint32_t now) const
+  {
+    return diagnosticSampleSeen &&
+           !diagnosticExpired &&
+           uint32_t(now - lastMsgTs) < DIAGNOSTIC_TIMEOUT_US;
+  }
+
+  bool diagnosticCoordinatesValid() const
+  {
+    return !diagnosticInvalidLlh &&
+           location.raw.lat >= -900000000 &&
+           location.raw.lat <= 900000000 &&
+           location.raw.lon >= -1800000000 &&
+           location.raw.lon <= 1800000000;
+  }
+
+  bool diagnosticValid(uint32_t now) const
+  {
+    return present &&
+           diagnosticFresh(now) &&
+           !diagnosticRepeated &&
+           fix &&
+           fixType == 3 &&
+           diagnosticCoordinatesValid();
+  }
   GpsSupportState support;
   GpsPosition location;
   GpsVelocity velocity;

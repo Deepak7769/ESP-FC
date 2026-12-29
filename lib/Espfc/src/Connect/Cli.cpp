@@ -1909,11 +1909,54 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
 {
   s.println("GPS STATUS:");
 
-  s.print("   Fix: ");
-  s.print(_model.state.gps.fix);
-  s.print(" (");
-  s.print(_model.state.gps.fixType);
-  s.println(")");
+  const auto& gps = _model.state.gps;
+  const uint32_t now = micros();
+
+  s.print("  Data: ");
+
+  if (!_model.isFeatureActive(FEATURE_GPS))
+    s.println("DISABLED");
+  else if (!gps.present)
+    s.println("RECEIVER UNAVAILABLE");
+  else if (!gps.diagnosticSampleSeen)
+    s.println("NO POSITION SAMPLE");
+  else if (!gps.diagnosticFresh(now))
+    s.println("STALE");
+  else if (gps.diagnosticRepeated)
+    s.println("REPEATED MEASUREMENT");
+  else if (!gps.diagnosticCoordinatesValid())
+    s.println("INVALID COORDINATES");
+  else if (!gps.fix || gps.fixType != 3)
+    s.println("NO VALID 3D FIX");
+  else
+    s.println("CURRENT 3D FIX");
+
+  s.print("  Position Hold: ");
+  s.println("NOT IMPLEMENTED");
+
+  s.print("  Sample age: ");
+
+  if (gps.diagnosticSampleSeen && !gps.diagnosticExpired)
+  {
+    s.print(uint32_t(now - gps.lastMsgTs) / 1000u);
+    s.println(" ms");
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.print("  Satellites: ");
+  s.println(gps.numSats);
+
+  s.print("  Receiver fix type: ");
+  s.println(gps.fixType);
+
+  if (!_model.gpsDiagnosticReady(now))
+  {
+    s.println("  Current position: N/A");
+    return;
+  }
 
   s.print("   Lat: ");
   s.print(_model.state.gps.location.raw.lat);
@@ -1945,7 +1988,7 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
   s.print(" km/h)");
   s.println();
 
-  s.print("  Head: ");
+  s.print("Course over ground: ");
   s.print(_model.state.gps.velocity.raw.heading);
   s.print(" (");
   s.print(_model.state.gps.velocity.raw.heading * 0.00001f);
@@ -1964,20 +2007,34 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
   s.print(_model.state.gps.accuracy.pDop * 0.01f);
   s.println();
 
-  const GpsDateTime& gdt = _model.state.gps.dateTime;
-  s.printf("  Time: %04d-%02d-%02d %02d:%02d:%02d.%03d UTC", gdt.year, gdt.month, gdt.day, gdt.hour, gdt.minute,
-           gdt.second, gdt.msec);
-  s.println();
+  if (gps.diagnosticUtcValid)
+  {
+    const GpsDateTime& gdt = gps.dateTime;
+
+    s.printf("  Time: %04d-%02d-%02d %02d:%02d:%02d.%03d UTC",
+             gdt.year, gdt.month, gdt.day, gdt.hour,
+             gdt.minute, gdt.second, gdt.msec);
+    s.println();
+  }
+  else
+  {
+    s.println("  Time: N/A");
+  }
 
   s.print("  Rate: ");
-  s.print(1000000.0f / _model.state.gps.interval, 1);
-  s.println(" Hz");
 
-  s.print("  Sats: ");
-  s.print(_model.state.gps.numSats);
-  s.print(" (");
-  s.print(_model.state.gps.numCh);
-  s.println(" ch)");
+  if (gps.interval > 0u)
+  {
+    s.print(1000000.0f / gps.interval, 1);
+    s.println(" Hz");
+  }
+  else
+  {
+    s.println("N/A");
+  }
+
+  s.print("  Satellite channels: ");
+  s.println(gps.numCh);
 
   s.printf("GNSS  ID Sig Used Quality");
   s.println();
@@ -2004,7 +2061,7 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
     s.println(")");
 
     s.print("  Dist: ");
-    s.print(Utils::toDeg(_model.state.gps.distanceToHome), 2);
+    s.print(_model.state.gps.distanceToHome, 2);
     s.println(" m");
 
     s.print("  Bear: ");
@@ -2243,6 +2300,25 @@ void Cli::printResources(Stream::Printer& s) const
   s.print("Serial load (%): ");
   s.print(stats.getLoad(COUNTER_SERIAL), 2);
   s.println();
+  s.print("GPS processing load (%): ");
+  s.print(stats.getLoad(COUNTER_GPS_READ), 2);
+  s.println();
+
+  s.print("GPS processing frequency (Hz): ");
+  s.print(stats.getFreq(COUNTER_GPS_READ), 1);
+  s.println();
+
+  s.print("Mean GPS processing (us): ");
+
+  if (stats.getFreq(COUNTER_GPS_READ) > 0.0f)
+  {
+    s.print(stats.getReal(COUNTER_GPS_READ), 2);
+    s.println();
+  }
+  else
+  {
+    s.println("N/A");
+  }
 
   const auto& battery = state.battery;
   const uint32_t nowMs = millis();

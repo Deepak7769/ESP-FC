@@ -1,6 +1,18 @@
 # GPS Setup
 
-ESP-FC supports u-blox M8, M9, F9, and M10 GPS modules via UART.
+ESP-FC includes UART configuration and UBX decoding for
+u-blox M8, M9, F9 and M10 receiver families.
+
+The current position decoder expects UBX NAV-PVT with the
+92-byte layout. Receiver detection alone does not establish
+that usable position measurements are available.
+
+NEO-6M compatibility remains unverified. Confirm the receiver's
+actual message types and payload layouts using recorded data
+before claiming support.
+
+GPS diagnostics provide information about measurements.
+A valid GPS fix does not establish Position Hold availability.
 
 ## Hardware Connection
 
@@ -27,7 +39,7 @@ reboot
 Go to CLI tab and configure basic GPS settings:
 
 ```
-# Minimum satellites required for valid fix
+# Minimum satellite count for normal automatic home recording
 set gps_min_sats 8
 
 # Set home only once (0 = update home on each arm)
@@ -106,6 +118,48 @@ save
 reboot
 ```
 
+## GPS diagnostics
+
+The `gps` command reports receiver availability, measurement
+freshness, duplicate measurements and coordinate validity.
+
+`CURRENT 3D FIX` describes a current GPS measurement.
+It does not establish horizontal positioning accuracy,
+Position Hold availability or flight readiness.
+
+`resources` reports GPS processing time separately from GPS
+measurement frequency. GPS processing is included in the
+serial processing measurement.
+
+Cached coordinates must not be interpreted as current
+measurements after a stale or invalid status.
+
+## Disabling GPS
+
+With the controller disarmed and calibration inactive,
+the existing configuration commands are:
+
+```
+set feature_gps 0
+save
+reboot
+```
+
+The GPS feature and UART assignment are separate settings.
+Disabling the feature does not automatically release the UART
+or change its configured function.
+
+GPS receiver configuration can transmit UBX commands.
+This firmware is not a receive-only serial recorder.
+
+## Position Hold
+
+Position Hold is not implemented in this revision.
+
+GPS availability, automatic home recording and valid
+barometer measurements do not establish Position Hold.
+
+Changes to flight behavior require separate review.
 ## Verification
 
 After rebooting, check GPS status in CLI:
@@ -114,8 +168,8 @@ After rebooting, check GPS status in CLI:
 # View current GPS configuration
 get gps
 
-# Check GPS status (in another CLI session or via status command)
-status
+# Inspect GPS measurement diagnostics
+gps
 ```
 
 Look for initialization messages in the boot log:

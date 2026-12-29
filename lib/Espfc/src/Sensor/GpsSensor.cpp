@@ -53,6 +53,15 @@ int GpsSensor::update()
 
   Utils::Stats::Measure measure(_model.state.stats, COUNTER_GPS_READ);
 
+  auto& gps = _model.state.gps;
+
+  if (gps.diagnosticSampleSeen &&
+      uint32_t(micros() - gps.lastMsgTs) >=
+          GpsState::DIAGNOSTIC_TIMEOUT_US)
+  {
+    gps.diagnosticExpired = true;
+  }
+
   bool updated = false;
   uint8_t buff[32];
   size_t read = 0;
@@ -693,11 +702,19 @@ void GpsSensor::handleNavPvt() const
   if (_ubxMsg.length < sizeof(Gps::UbxNavPvt92)) return;
   const auto& m = *_ubxMsg.getAs<Gps::UbxNavPvt92>();
 
-  _model.state.gps.fix = m.fixType == 3 && m.flags.gnssFixOk;
-  _model.state.gps.fixType = m.fixType;
-  _model.state.gps.numSats = m.numSV;
+  auto& gps = _model.state.gps;
 
-  _model.state.gps.time = m.iTow;
+  gps.diagnosticRepeated =
+      gps.diagnosticSampleSeen && gps.time == m.iTow;
+
+  gps.diagnosticInvalidLlh = m.flags3.invalidLlh;
+  gps.diagnosticUtcValid = m.valid.validDate && m.valid.validTime;
+
+  gps.fix = m.fixType == 3 && m.flags.gnssFixOk;
+  gps.fixType = m.fixType;
+  gps.numSats = m.numSV;
+
+  gps.time = m.iTow;
   _model.state.gps.accuracy.pDop = m.pDOP;
   _model.state.gps.accuracy.horizontal = m.hAcc; // mm
   _model.state.gps.accuracy.vertical = m.vAcc;   // mm
@@ -734,9 +751,15 @@ void GpsSensor::handleNavPvt() const
     _model.state.gps.dateTime.msec = msec;
   }
 
-  uint32_t now = micros();
-  _model.state.gps.interval = now - _model.state.gps.lastMsgTs;
-  _model.state.gps.lastMsgTs = now;
+  const uint32_t now = micros();
+
+  gps.interval = gps.diagnosticSampleSeen
+      ? uint32_t(now - gps.lastMsgTs)
+      : 0u;
+
+  gps.lastMsgTs = now;
+  gps.diagnosticSampleSeen = true;
+  gps.diagnosticExpired = false;
 
   calculateHomeVector();
 }

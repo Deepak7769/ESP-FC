@@ -1886,6 +1886,38 @@ void test_crsf_attitude_wire_order()
   TEST_ASSERT_EQUAL_UINT8(frame.crc(), frame.payload[6]);
 }
 
+void test_group13_crsf_gps_diagnostic_gate()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(3000000UL);
+
+  Model model;
+  MockSerialStream serial;
+  Telemetry::TelemetryCRSF telemetry(model);
+
+  serial.space = 128;
+
+  model.config.featureMask |= FEATURE_GPS;
+
+  auto& gps = model.state.gps;
+
+  gps.present = true;
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.diagnosticSampleSeen = true;
+  gps.lastMsgTs = 2999000u;
+
+  TEST_ASSERT_EQUAL_INT(1, telemetry.process(serial));
+  TEST_ASSERT_EQUAL_INT(1, telemetry.process(serial));
+  TEST_ASSERT_EQUAL_INT(1, telemetry.process(serial));
+
+  const auto before = serial.data.size();
+
+  gps.diagnosticRepeated = true;
+
+  TEST_ASSERT_EQUAL_INT(0, telemetry.process(serial));
+  TEST_ASSERT_EQUAL_UINT32(before, serial.data.size());
+}
 void test_crsf_gps_wire_units()
 {
   When(Method(ArduinoFake(), millis)).AlwaysReturn(0);
@@ -2029,6 +2061,7 @@ int main(int argc, char** argv)
   RUN_TEST(test_crsf_telemetry_uart_capacity);
   RUN_TEST(test_crsf_attitude_wire_order);
   RUN_TEST(test_crsf_gps_wire_units);
+  RUN_TEST(test_group13_crsf_gps_diagnostic_gate);
   RUN_TEST(test_crsf_barometer_wire_format);
   RUN_TEST(test_crsf_battery_percentage_limits);
   RUN_TEST(test_pilot_crsf_existing_decoder);

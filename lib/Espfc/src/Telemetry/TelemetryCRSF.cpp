@@ -22,13 +22,9 @@ int TelemetryCRSF::process(Stream::ReadWritable& s) const
   Rc::CrsfMessage frame{};
   TelemetryState next = CRSF_TELEMETRY_STATE_ATTI;
 
-  const auto& gpsState = _model.state.gps;
-
   const uint32_t now = micros();
 
-  const bool gpsReady =
-      _model.gpsActive() && gpsState.fix &&
-      uint32_t(now - gpsState.lastMsgTs) < 2000000u;
+  const bool gpsReady = _model.gpsDiagnosticReady(now);
 
   const bool baroReady =
       _model.baroTelemetryReady(now);
