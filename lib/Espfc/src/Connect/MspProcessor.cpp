@@ -6,6 +6,7 @@
 #include "Model.hpp"
 #include "Stream/Printer.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <platform.h>
@@ -2088,12 +2089,25 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       r.writeU16(_model.state.gps.accuracy.pDop); // pDOP
       break;
 
-    case MSP_COMP_GPS:
-      r.writeU16(std::clamp<uint16_t>(lrintf(_model.state.gps.distanceToHome), 0,
-                                      std::numeric_limits<uint16_t>::max()));      // meters
-      r.writeU16((int16_t)lrintf(Utils::toDeg(_model.state.gps.directionToHome))); // deg
-      r.writeU8(_model.state.gps.homeSet ? 1 : 0);                                 // GPS update
+    case MSP_COMP_GPS: {
+      const auto& gps = _model.state.gps;
+
+      const bool available =
+          gps.homeSet && _model.gpsDiagnosticReady(micros());
+
+      const float distance = available && std::isfinite(gps.distanceToHome)
+          ? std::clamp(gps.distanceToHome, 0.0f, 65535.0f)
+          : 0.0f;
+
+      const float bearing = available && std::isfinite(gps.directionToHome)
+          ? Utils::toDeg(gps.directionToHome)
+          : 0.0f;
+
+      r.writeU16(static_cast<uint16_t>(lrintf(distance)));
+      r.writeU16(static_cast<int16_t>(lrintf(bearing)));
+      r.writeU8(available ? 1 : 0);
       break;
+    }
 
     case MSP_GPSSVINFO:
       r.writeU8(_model.state.gps.numCh); // GPS_numCh

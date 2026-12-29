@@ -30,6 +30,8 @@ int GpsSensor::begin(Stream::ReadWritable* port, int baud)
   _targetBaud = _currentBaud = baud;
   _timer.setRate(50);
 
+  _model.state.gps.resetDiagnostics();
+
   _state = DETECT_BAUD;
   _timeout = micros() + DETECT_TIMEOUT;
   _counter = 0;
@@ -52,7 +54,6 @@ int GpsSensor::update()
   if (!_timer.check()) return 0;
 
   Utils::Stats::Measure measure(_model.state.stats, COUNTER_GPS_READ);
-
   auto& gps = _model.state.gps;
 
   if (gps.diagnosticSampleSeen &&

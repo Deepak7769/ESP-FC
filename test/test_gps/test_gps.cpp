@@ -696,6 +696,45 @@ void test_group13_gps_feature_disabled()
 
   TEST_ASSERT_FALSE(f.model.gpsDiagnosticReady(0u));
 }
+
+void test_group13_gps_diagnostic_reset()
+{
+  Espfc::GpsState gps{};
+
+  gps.diagnosticSampleSeen = true;
+  gps.diagnosticRepeated = true;
+  gps.diagnosticInvalidLlh = true;
+  gps.diagnosticExpired = true;
+  gps.diagnosticUtcValid = true;
+
+  gps.resetDiagnostics();
+
+  TEST_ASSERT_FALSE(gps.diagnosticSampleSeen);
+  TEST_ASSERT_FALSE(gps.diagnosticRepeated);
+  TEST_ASSERT_FALSE(gps.diagnosticInvalidLlh);
+  TEST_ASSERT_FALSE(gps.diagnosticExpired);
+  TEST_ASSERT_FALSE(gps.diagnosticUtcValid);
+}
+
+void test_group13_m8_protocol_reporting()
+{
+  GpsSensorFixture f;
+
+  uint8_t payload[70] = {};
+
+  std::memcpy(payload + 30, "00080000", 8);
+  std::memcpy(payload + 40, "PROTVER=18.00", 13);
+
+  f.feed(Gps::UBX_MON_VER, payload, sizeof(payload));
+
+  TEST_ASSERT_EQUAL_INT(
+      Espfc::GPS_M8,
+      f.model.state.gps.support.version);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      18,
+      f.model.state.gps.support.protVerMajor);
+}
 int main()
 {
   UNITY_BEGIN();
@@ -743,6 +782,8 @@ int main()
   RUN_TEST(test_group13_gps_diagnostic_coordinates);
   RUN_TEST(test_group13_gps_repeated_measurement);
   RUN_TEST(test_group13_gps_feature_disabled);
+  RUN_TEST(test_group13_gps_diagnostic_reset);
+  RUN_TEST(test_group13_m8_protocol_reporting);
   RUN_TEST(test_gps_sensor_nav_pvt_short_payload_is_ignored);
   RUN_TEST(test_gps_sensor_mon_ver_detects_hardware);
   RUN_TEST(test_gps_sensor_mon_ver_short_payload_is_ignored);

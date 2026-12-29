@@ -550,6 +550,15 @@ struct GpsState
            fixType == 3 &&
            diagnosticCoordinatesValid();
   }
+
+  void resetDiagnostics()
+  {
+    diagnosticSampleSeen = false;
+    diagnosticRepeated = false;
+    diagnosticInvalidLlh = false;
+    diagnosticExpired = false;
+    diagnosticUtcValid = false;
+  }
   GpsSupportState support;
   GpsPosition location;
   GpsVelocity velocity;

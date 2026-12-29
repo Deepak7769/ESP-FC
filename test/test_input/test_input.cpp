@@ -1897,7 +1897,7 @@ void test_group13_crsf_gps_diagnostic_gate()
 
   serial.space = 128;
 
-  model.config.featureMask |= Espfc::FEATURE_GPS;
+  model.config.featureMask |= FEATURE_GPS;
 
   auto& gps = model.state.gps;
 

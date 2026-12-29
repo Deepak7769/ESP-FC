@@ -863,6 +863,8 @@ void test_cli_group13_gps_diagnostics()
   auto& gps = model.state.gps;
 
   gps.present = true;
+  gps.support.version = Espfc::GPS_M8;
+  gps.support.protVerMajor = 18;
 
   TEST_ASSERT_TRUE(
       readGps().find("NO POSITION SAMPLE") != std::string::npos);
@@ -883,10 +885,19 @@ void test_cli_group13_gps_diagnostics()
   const auto result = readGps();
 
   TEST_ASSERT_TRUE(
+      result.find("Detected family: M8") != std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Protocol major: 18") != std::string::npos);
+
+  TEST_ASSERT_TRUE(
       result.find("CURRENT 3D FIX") != std::string::npos);
 
   TEST_ASSERT_TRUE(
       result.find("Rate: N/A") != std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Time: N/A") != std::string::npos);
 
   TEST_ASSERT_TRUE(
       result.find("Dist: 10.00 m") != std::string::npos);

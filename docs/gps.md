@@ -3,16 +3,17 @@
 ESP-FC includes UART configuration and UBX decoding for
 u-blox M8, M9, F9 and M10 receiver families.
 
-The current position decoder expects UBX NAV-PVT with the
-92-byte layout. Receiver detection alone does not establish
-that usable position measurements are available.
+The current position decoder expects the 92-byte UBX NAV-PVT
+layout. Receiver detection alone does not establish that
+current position measurements are available.
 
-NEO-6M compatibility remains unverified. Confirm the receiver's
-actual message types and payload layouts using recorded data
-before claiming support.
+The educational F450 project uses an owner-reported
+NEO-8M receiver from the M8 family. Its exact variant,
+firmware version and message compatibility remain subject
+to confirmation.
 
-GPS diagnostics provide information about measurements.
-A valid GPS fix does not establish Position Hold availability.
+Family detection must not be used to infer the exact
+receiver variant or guaranteed positioning accuracy.
 
 ## Hardware Connection
 
@@ -118,26 +119,32 @@ save
 reboot
 ```
 
-## GPS diagnostics
+## Receiver identification
 
-The `gps` command reports receiver availability, measurement
-freshness, duplicate measurements and coordinate validity.
+The `gps` command reports the detected receiver family and
+protocol major version when available.
 
-`CURRENT 3D FIX` describes a current GPS measurement.
-It does not establish horizontal positioning accuracy,
-Position Hold availability or flight readiness.
+An M8 indication identifies the detected family. It does
+not establish the exact module variant.
 
-`resources` reports GPS processing time separately from GPS
-measurement frequency. GPS processing is included in the
-serial processing measurement.
+## Measurement diagnostics
 
-Cached coordinates must not be interpreted as current
-measurements after a stale or invalid status.
+The GPS diagnostic display distinguishes disabled,
+unavailable, missing, stale, repeated and invalid data
+from a current three-dimensional fix.
+
+Measurement age refers to local packet reception time.
+
+Course over ground describes motion direction. It must
+not be interpreted as stationary aircraft heading.
+
+The `resources` command reports GPS processing load and
+execution time. GPS processing frequency and receiver
+measurement frequency are separate quantities.
 
 ## Disabling GPS
 
-With the controller disarmed and calibration inactive,
-the existing configuration commands are:
+With the controller disarmed and calibration inactive:
 
 ```
 set feature_gps 0
@@ -145,21 +152,25 @@ save
 reboot
 ```
 
-The GPS feature and UART assignment are separate settings.
-Disabling the feature does not automatically release the UART
-or change its configured function.
+GPS feature enablement and UART assignment are separate
+configuration settings.
 
-GPS receiver configuration can transmit UBX commands.
-This firmware is not a receive-only serial recorder.
+Disabling the GPS feature does not automatically release
+the configured UART.
+
+The existing GPS driver can transmit UBX configuration
+messages. It is not a receive-only recording interface.
 
 ## Position Hold
 
 Position Hold is not implemented in this revision.
 
-GPS availability, automatic home recording and valid
-barometer measurements do not establish Position Hold.
+A current GPS fix, recorded home position or available
+altitude estimate does not establish Position Hold
+availability or flight readiness.
 
-Changes to flight behavior require separate review.
+Existing manual behavior must remain independent of
+optional positioning and external visualization.
 ## Verification
 
 After rebooting, check GPS status in CLI:
@@ -168,7 +179,7 @@ After rebooting, check GPS status in CLI:
 # View current GPS configuration
 get gps
 
-# Inspect GPS measurement diagnostics
+# Inspect receiver identification and GPS diagnostics
 gps
 ```
 

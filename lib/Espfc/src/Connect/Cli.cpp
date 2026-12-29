@@ -1908,9 +1908,40 @@ static const char* const getUsedName(size_t num)
 void Cli::printGpsStatus(Stream::Printer& s, bool full) const
 {
   s.println("GPS STATUS:");
-
   const auto& gps = _model.state.gps;
   const uint32_t now = micros();
+
+  s.print("  Detected family: ");
+
+  switch (gps.support.version)
+  {
+    case GPS_M8:
+      s.println("M8");
+      break;
+
+    case GPS_M9:
+      s.println("M9");
+      break;
+
+    case GPS_F9:
+      s.println("F9");
+      break;
+
+    case GPS_M10:
+      s.println("M10");
+      break;
+
+    default:
+      s.println("UNKNOWN");
+      break;
+  }
+
+  s.print("  Protocol major: ");
+
+  if (gps.support.protVerMajor > 0)
+    s.println(gps.support.protVerMajor);
+  else
+    s.println("UNKNOWN");
 
   s.print("  Data: ");
 
@@ -1931,8 +1962,7 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
   else
     s.println("CURRENT 3D FIX");
 
-  s.print("  Position Hold: ");
-  s.println("NOT IMPLEMENTED");
+  s.println("  Position Hold: NOT IMPLEMENTED");
 
   s.print("  Sample age: ");
 
@@ -1946,10 +1976,10 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
     s.println("N/A");
   }
 
-  s.print("  Satellites: ");
+  s.print("  Last satellite count: ");
   s.println(gps.numSats);
 
-  s.print("  Receiver fix type: ");
+  s.print("  Last receiver fix type: ");
   s.println(gps.fixType);
 
   if (!_model.gpsDiagnosticReady(now))
@@ -1988,7 +2018,7 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
   s.print(" km/h)");
   s.println();
 
-  s.print("Course over ground: ");
+  s.print("  Course over ground: ");
   s.print(_model.state.gps.velocity.raw.heading);
   s.print(" (");
   s.print(_model.state.gps.velocity.raw.heading * 0.00001f);
