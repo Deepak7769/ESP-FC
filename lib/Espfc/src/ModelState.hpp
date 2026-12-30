@@ -503,9 +503,116 @@ struct GpsDateTime
 };
 
 static constexpr size_t SAT_MAX = 32u;
+enum class GpsNavigationStatus : uint8_t
+{
+  NO_SAMPLE,
+  NO_RECEIVER,
+  NO_FIX,
+  INVALID_COORDINATES,
+  INSUFFICIENT_SATELLITES,
+  HORIZONTAL_ACCURACY,
+  SPEED_ACCURACY,
+  DUPLICATE,
+  OUT_OF_ORDER,
+  INVALID_TIME,
+  STALE,
+  POSITION_JUMP,
+  RECOVERING,
+  READY
+};
+
+struct GpsNavigationState
+{
+  static constexpr uint32_t TIMEOUT_US = 500000u;
+  static constexpr uint32_t WEEK_MS = 604800000u;
+
+  static constexpr uint32_t MAX_HORIZONTAL_ACCURACY_MM = 3000u;
+  static constexpr uint32_t MAX_SPEED_ACCURACY_MM_S = 500u;
+
+  static constexpr uint8_t REQUIRED_SAMPLES = 5u;
+
+  static constexpr float MAX_HORIZONTAL_SPEED_M_S = 25.0f;
+  static constexpr float JUMP_ALLOWANCE_M = 3.0f;
+
+  GpsNavigationStatus status =
+      GpsNavigationStatus::NO_SAMPLE;
+
+  uint8_t goodSamples = 0;
+
+  bool epochSeen = false;
+  bool referenceValid = false;
+
+  uint32_t lastEpochMs = 0;
+  uint32_t lastEpochUs = 0;
+  uint32_t lastGoodUs = 0;
+
+  uint32_t referenceEpochMs = 0;
+
+  GpsCoordinate<int32_t> reference;
+
+  uint32_t duplicateCount = 0;
+  uint32_t outOfOrderCount = 0;
+  uint32_t jumpCount = 0;
+  uint32_t staleCount = 0;
+
+  static uint32_t elapsedEpochMs(
+      uint32_t current,
+      uint32_t previous)
+  {
+    return current >= previous
+        ? current - previous
+        : WEEK_MS - previous + current;
+  }
+
+  static void increment(uint32_t& counter)
+  {
+    if (counter != UINT32_MAX)
+    {
+      ++counter;
+    }
+  }
+
+  void reject(GpsNavigationStatus reason)
+  {
+    goodSamples = 0;
+    status = reason;
+  }
+
+  void expire(uint32_t now)
+  {
+    if (referenceValid &&
+        uint32_t(now - lastGoodUs) >= TIMEOUT_US)
+    {
+      referenceValid = false;
+
+      if (status == GpsNavigationStatus::READY ||
+          status == GpsNavigationStatus::RECOVERING)
+      {
+        increment(staleCount);
+        reject(GpsNavigationStatus::STALE);
+      }
+    }
+  }
+
+  bool ready(uint32_t now) const
+  {
+    return status == GpsNavigationStatus::READY &&
+           referenceValid &&
+           goodSamples >= REQUIRED_SAMPLES &&
+           uint32_t(now - lastGoodUs) < TIMEOUT_US;
+  }
+
+  void reset()
+  {
+    *this = GpsNavigationState{};
+  }
+};
 
 struct GpsState
 {
+  GpsNavigationState navigation;
+
+  bool diagnosticOutOfOrder = false;
   bool fix = 0;
   uint8_t fixType = 0;
   uint8_t numSats = 0;
@@ -546,25 +653,95 @@ struct GpsState
     return present &&
            diagnosticFresh(now) &&
            !diagnosticRepeated &&
+           !diagnosticOutOfOrder &&
            fix &&
            fixType == 3 &&
            diagnosticCoordinatesValid();
+  }
+
+  GpsNavigationStatus navigationQuality(
+      uint8_t minimumSatellites) const
+  {
+    if (!present)
+    {
+      return GpsNavigationStatus::NO_RECEIVER;
+    }
+
+    if (!diagnosticSampleSeen)
+    {
+      return GpsNavigationStatus::NO_SAMPLE;
+    }
+
+    if (!fix || fixType != 3)
+    {
+      return GpsNavigationStatus::NO_FIX;
+    }
+
+    if (!diagnosticCoordinatesValid())
+    {
+      return GpsNavigationStatus::INVALID_COORDINATES;
+    }
+
+    if (numSats < minimumSatellites)
+    {
+      return GpsNavigationStatus::INSUFFICIENT_SATELLITES;
+    }
+
+    if (accuracy.horizontal == 0u ||
+        accuracy.horizontal >
+            GpsNavigationState::MAX_HORIZONTAL_ACCURACY_MM)
+    {
+      return GpsNavigationStatus::HORIZONTAL_ACCURACY;
+    }
+
+    if (accuracy.speed == 0u ||
+        accuracy.speed >
+            GpsNavigationState::MAX_SPEED_ACCURACY_MM_S)
+    {
+      return GpsNavigationStatus::SPEED_ACCURACY;
+    }
+
+    return GpsNavigationStatus::READY;
+  }
+
+  bool navigationValid(
+      uint32_t now,
+      uint8_t minimumSatellites) const
+  {
+    return diagnosticValid(now) &&
+           uint32_t(now - lastMsgTs) <
+               GpsNavigationState::TIMEOUT_US &&
+           navigation.ready(now) &&
+           navigationQuality(minimumSatellites) ==
+               GpsNavigationStatus::READY;
   }
 
   void resetDiagnostics()
   {
     diagnosticSampleSeen = false;
     diagnosticRepeated = false;
+    diagnosticOutOfOrder = false;
     diagnosticInvalidLlh = false;
     diagnosticExpired = false;
     diagnosticUtcValid = false;
+
+    navigation.reset();
+
+    interval = 0;
+    lastMsgTs = 0;
+    time = 0;
+    fix = false;
+    fixType = 0;
+    numSats = 0;
+    present = false;
+    wasLocked = false;
   }
   GpsSupportState support;
   GpsPosition location;
   GpsVelocity velocity;
   GpsAccuracy accuracy;
   GpsDateTime dateTime;
-  uint32_t time;
+  uint32_t time = 0;
   GpsSatelite svinfo[SAT_MAX];
   float distanceToHome = 0;
   float directionToHome = 0;

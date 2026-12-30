@@ -8,6 +8,7 @@
 #include "Utils/Math.hpp"
 #include "Utils/Storage.hpp"
 #include <Hal/EscDriver.hpp>
+#include <Hal/Time.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
@@ -121,6 +122,19 @@ public:
   {
     return isFeatureActive(FEATURE_GPS) &&
            state.gps.diagnosticValid(now);
+  }
+  bool gpsNavigationReady(uint32_t now) const
+  {
+    return isFeatureActive(FEATURE_GPS) &&
+           state.gps.navigationValid(
+               now,
+               config.gps.minSats);
+  }
+
+  bool gpsArmingReady(uint32_t now) const
+  {
+    return !isFeatureActive(FEATURE_GPS) ||
+           gpsNavigationReady(now);
   }
 
   bool accelActive() const
@@ -394,16 +408,31 @@ public:
     state.debug[index] = value;
   }
 
-  void setGpsHome(bool force = false)
+  bool setGpsHome(bool force = false)
   {
-    if (force || (state.gps.fix && state.gps.numSats >= config.gps.minSats))
+    auto& gps = state.gps;
+
+    if (!gpsNavigationReady(micros()))
     {
-      if (!state.gps.homeSet || !config.gps.setHomeOnce)
-      {
-        state.gps.location.home = state.gps.location.raw;
-        state.gps.homeSet = true;
-      }
+      return false;
     }
+
+    if (gps.homeSet && config.gps.setHomeOnce)
+    {
+      return false;
+    }
+
+    // Legacy callers may request capture explicitly.
+    // An explicit request never bypasses GPS validity.
+    (void)force;
+
+    gps.location.home = gps.location.raw;
+
+    gps.homeSet = true;
+    gps.distanceToHome = 0.0f;
+    gps.directionToHome = 0.0f;
+
+    return true;
   }
 
   Stream::ReadWritable* getSerialStream(SerialFunction sf)

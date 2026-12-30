@@ -138,11 +138,13 @@ void Actuator::updateArmingDisabled()
         ARMING_DISABLED_ANGLE,
         false);
   }
-  if (_model.isFeatureActive(FEATURE_GPS))
-  {
-    _model.setArmingDisabled(ARMING_DISABLED_GPS,
-                             !_model.state.gps.present || _model.state.gps.numSats < _model.config.gps.minSats);
-  }
+  const uint32_t gpsNow = micros();
+
+  _model.state.gps.navigation.expire(gpsNow);
+
+  _model.setArmingDisabled(
+      ARMING_DISABLED_GPS,
+      !_model.gpsArmingReady(gpsNow));
 }
 
 void Actuator::updateModeMask()
@@ -604,10 +606,14 @@ void Actuator::updateBuzzer()
   {
     _model.state.buzzer.push(_model.isModeActive(MODE_ARMED) ? BUZZER_ARMING : BUZZER_DISARMING);
   }
-  if (!_model.state.gps.wasLocked && _model.state.gps.numSats >= _model.config.gps.minSats)
+  auto& gps = _model.state.gps;
+
+  if (!gps.wasLocked &&
+      _model.gpsNavigationReady(micros()))
   {
     _model.state.buzzer.play(BUZZER_READY_BEEP);
-    _model.state.gps.wasLocked = true;
+
+    gps.wasLocked = true;
   }
 }
 

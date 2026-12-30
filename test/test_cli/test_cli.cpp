@@ -906,12 +906,153 @@ void test_cli_group13_gps_diagnostics()
       result.find("Position Hold: NOT IMPLEMENTED") !=
       std::string::npos);
 }
+void test_cli_group13b_navigation_status()
+{
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(3000000UL);
+
+  Model model;
+
+  Cli cli{model};
+
+  CliCmd cmd;
+
+  cli.process('#', cmd, printer);
+
+  auto readGps = [&]()
+  {
+    stream.flush();
+
+    for (char c : std::string("gps\n"))
+    {
+      cli.process(c, cmd, printer);
+    }
+
+    return stream.str();
+  };
+
+  model.config.featureMask |= Espfc::FEATURE_GPS;
+
+  auto& gps = model.state.gps;
+
+  gps.present = true;
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.numSats = 12;
+
+  gps.diagnosticSampleSeen = true;
+  gps.lastMsgTs = 2999000u;
+
+  gps.accuracy.horizontal = 1500u;
+  gps.accuracy.speed = 200u;
+
+  gps.navigation.referenceValid = true;
+
+  gps.navigation.lastGoodUs = 2999000u;
+
+  gps.navigation.goodSamples = 2u;
+
+  gps.navigation.status =
+      Espfc::GpsNavigationStatus::RECOVERING;
+
+  TEST_ASSERT_TRUE(
+      readGps().find("Navigation: RECOVERING") !=
+          std::string::npos);
+
+  gps.navigation.goodSamples =
+      Espfc::GpsNavigationState::REQUIRED_SAMPLES;
+
+  gps.navigation.status =
+      Espfc::GpsNavigationStatus::READY;
+
+  const auto ready = readGps();
+
+  TEST_ASSERT_TRUE(
+      ready.find("Navigation: READY") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      ready.find("Horizontal accuracy (mm): 1500") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      ready.find("Speed accuracy (mm/s): 200") !=
+          std::string::npos);
+
+  gps.navigation.status =
+      Espfc::GpsNavigationStatus::POSITION_JUMP;
+
+  gps.navigation.goodSamples = 0u;
+
+  TEST_ASSERT_TRUE(
+      readGps().find("Navigation: POSITION JUMP") !=
+          std::string::npos);
+
+  gps.lastMsgTs = 2400000u;
+
+  TEST_ASSERT_TRUE(
+      readGps().find("Navigation: STALE") !=
+          std::string::npos);
+
+  model.config.featureMask &= ~Espfc::FEATURE_GPS;
+
+  TEST_ASSERT_TRUE(
+      readGps().find("Navigation: DISABLED") !=
+          std::string::npos);
+}
+
+void test_cli_group13b_reject_invalid_home()
+{
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(3000000UL);
+
+  Model model;
+
+  Cli cli{model};
+
+  CliCmd cmd;
+
+  cli.process('#', cmd, printer);
+
+  model.config.featureMask |= Espfc::FEATURE_GPS;
+
+  auto& gps = model.state.gps;
+
+  gps.present = true;
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.numSats = 12;
+
+  gps.diagnosticSampleSeen = true;
+  gps.lastMsgTs = 1000000u;
+
+  stream.flush();
+
+  for (char c : std::string("gps set_home\n"))
+  {
+    cli.process(c, cmd, printer);
+  }
+
+  const auto result = stream.str();
+
+  TEST_ASSERT_FALSE(gps.homeSet);
+
+  TEST_ASSERT_TRUE(
+      result.find("Home unchanged") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Home position set") ==
+          std::string::npos);
+}
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
   RUN_TEST(test_cli_group12_resources);
   RUN_TEST(test_cli_group12_observed_loop_period);
   RUN_TEST(test_cli_group13_gps_diagnostics);
+  RUN_TEST(test_cli_group13b_navigation_status);
+  RUN_TEST(test_cli_group13b_reject_invalid_home);
   RUN_TEST(test_cli_level_limits_follow_model);
   RUN_TEST(test_cli_health_initial);
   RUN_TEST(test_cli_health_fresh_controller);

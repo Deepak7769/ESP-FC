@@ -1294,8 +1294,12 @@ void Cli::execute(CliCmd& cmd, Stream::Printer& s)
   {
     if (cmd.args[1] && std::strcmp(cmd.args[1], "set_home") == 0)
     {
-      _model.setGpsHome(true);
-      s.println(_model.state.gps.homeSet ? "Home position set" : "No GPS fix");
+      const bool captured = _model.setGpsHome(true);
+
+      s.println(
+          captured
+              ? "Home position set"
+              : "Home unchanged: GPS not ready or home locked");
     }
     else if (cmd.args[1] && std::strcmp(cmd.args[1], "clear_home") == 0)
     {
@@ -1955,6 +1959,8 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
     s.println("STALE");
   else if (gps.diagnosticRepeated)
     s.println("REPEATED MEASUREMENT");
+  else if (gps.diagnosticOutOfOrder)
+    s.println("INVALID GPS MEASUREMENT ORDER");
   else if (!gps.diagnosticCoordinatesValid())
     s.println("INVALID COORDINATES");
   else if (!gps.fix || gps.fixType != 3)
@@ -1963,6 +1969,120 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
     s.println("CURRENT 3D FIX");
 
   s.println("  Position Hold: NOT IMPLEMENTED");
+  s.print("  Navigation: ");
+
+  const auto& nav = gps.navigation;
+
+  if (!_model.isFeatureActive(FEATURE_GPS))
+  {
+    s.println("DISABLED");
+  }
+  else if (!gps.present)
+  {
+    s.println("NO RECEIVER");
+  }
+  else if (!gps.diagnosticSampleSeen)
+  {
+    s.println("NO SAMPLE");
+  }
+  else if (!gps.diagnosticFresh(now) ||
+           uint32_t(now - gps.lastMsgTs) >=
+               GpsNavigationState::TIMEOUT_US)
+  {
+    s.println("STALE");
+  }
+  else if (_model.gpsNavigationReady(now))
+  {
+    s.println("READY");
+  }
+  else
+  {
+    switch (nav.status)
+    {
+      case GpsNavigationStatus::NO_SAMPLE:
+        s.println("NO SAMPLE");
+        break;
+
+      case GpsNavigationStatus::NO_RECEIVER:
+        s.println("NO RECEIVER");
+        break;
+
+      case GpsNavigationStatus::NO_FIX:
+        s.println("NO VALID 3D FIX");
+        break;
+
+      case GpsNavigationStatus::INVALID_COORDINATES:
+        s.println("INVALID COORDINATES");
+        break;
+
+      case GpsNavigationStatus::INSUFFICIENT_SATELLITES:
+        s.println("INSUFFICIENT SATELLITES");
+        break;
+
+      case GpsNavigationStatus::HORIZONTAL_ACCURACY:
+        s.println("POOR HORIZONTAL ACCURACY");
+        break;
+
+      case GpsNavigationStatus::SPEED_ACCURACY:
+        s.println("POOR SPEED ACCURACY");
+        break;
+
+      case GpsNavigationStatus::DUPLICATE:
+        s.println("DUPLICATE SAMPLE");
+        break;
+
+      case GpsNavigationStatus::OUT_OF_ORDER:
+        s.println("OUT OF ORDER");
+        break;
+
+      case GpsNavigationStatus::INVALID_TIME:
+        s.println("INVALID GPS TIME");
+        break;
+
+      case GpsNavigationStatus::STALE:
+        s.println("STALE");
+        break;
+
+      case GpsNavigationStatus::POSITION_JUMP:
+        s.println("POSITION JUMP");
+        break;
+
+      case GpsNavigationStatus::RECOVERING:
+        s.println("RECOVERING");
+        break;
+
+      case GpsNavigationStatus::READY:
+        s.println("QUALITY REQUIREMENTS NOT MET");
+        break;
+
+      default:
+        s.println("UNKNOWN");
+        break;
+    }
+  }
+
+  s.print("  Navigation samples: ");
+  s.print(nav.goodSamples);
+  s.print("/");
+  s.println(GpsNavigationState::REQUIRED_SAMPLES);
+
+  s.print("  Horizontal accuracy (mm): ");
+  s.println(gps.accuracy.horizontal);
+
+  s.print("  Speed accuracy (mm/s): ");
+  s.println(gps.accuracy.speed);
+
+  s.print("  Duplicate samples: ");
+  s.println(nav.duplicateCount);
+
+  s.print("  Out-of-order samples: ");
+  s.println(nav.outOfOrderCount);
+
+  s.print("  Position jumps: ");
+  s.println(nav.jumpCount);
+
+  s.print("  Navigation timeouts: ");
+  s.println(nav.staleCount);
 
   s.print("  Sample age: ");
 

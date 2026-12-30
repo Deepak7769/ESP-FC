@@ -8,6 +8,172 @@
 #include <tuple>
 
 namespace Espfc::Sensor {
+namespace {
+
+bool acceptGpsEpoch(
+    GpsState& gps,
+    uint32_t epochMs,
+    uint32_t now)
+{
+  auto& nav = gps.navigation;
+
+  gps.diagnosticRepeated = false;
+  gps.diagnosticOutOfOrder = false;
+
+  if (epochMs >= GpsNavigationState::WEEK_MS)
+  {
+    gps.diagnosticOutOfOrder = true;
+
+    nav.reject(GpsNavigationStatus::INVALID_TIME);
+
+    return false;
+  }
+
+  if (nav.epochSeen)
+  {
+    const uint32_t deltaMs =
+        GpsNavigationState::elapsedEpochMs(
+            epochMs,
+            nav.lastEpochMs);
+
+    if (deltaMs == 0u)
+    {
+      gps.diagnosticRepeated = true;
+
+      GpsNavigationState::increment(
+          nav.duplicateCount);
+
+      nav.reject(GpsNavigationStatus::DUPLICATE);
+
+      return false;
+    }
+
+    if (deltaMs >= GpsNavigationState::WEEK_MS / 2u)
+    {
+      gps.diagnosticOutOfOrder = true;
+
+      GpsNavigationState::increment(
+          nav.outOfOrderCount);
+
+      nav.reject(GpsNavigationStatus::OUT_OF_ORDER);
+
+      return false;
+    }
+
+    const uint32_t elapsedUs =
+        uint32_t(now - nav.lastEpochUs);
+
+    // Reject implausible forward time jumps while
+    // the receiver is delivering a continuous stream.
+    if (elapsedUs < GpsNavigationState::TIMEOUT_US &&
+        deltaMs > elapsedUs / 1000u + 500u)
+    {
+      gps.diagnosticOutOfOrder = true;
+
+      GpsNavigationState::increment(
+          nav.outOfOrderCount);
+
+      nav.reject(GpsNavigationStatus::INVALID_TIME);
+
+      return false;
+    }
+  }
+
+  nav.epochSeen = true;
+  nav.lastEpochMs = epochMs;
+  nav.lastEpochUs = now;
+
+  return true;
+}
+
+void evaluateGpsNavigation(
+    GpsState& gps,
+    uint8_t minimumSatellites,
+    uint32_t now)
+{
+  auto& nav = gps.navigation;
+
+  nav.expire(now);
+
+  const auto quality =
+      gps.navigationQuality(minimumSatellites);
+
+  if (quality != GpsNavigationStatus::READY)
+  {
+    nav.reject(quality);
+
+    return;
+  }
+
+  if (nav.referenceValid)
+  {
+    const uint32_t deltaMs =
+        GpsNavigationState::elapsedEpochMs(
+            gps.time,
+            nav.referenceEpochMs);
+
+    if (deltaMs == 0u)
+    {
+      nav.reject(GpsNavigationStatus::DUPLICATE);
+
+      return;
+    }
+
+    if (deltaMs >=
+        GpsNavigationState::TIMEOUT_US / 1000u)
+    {
+      nav.goodSamples = 0;
+      nav.referenceValid = false;
+    }
+    else
+    {
+      const auto movement =
+          Gps::calculateDistanceAndBearing(
+              nav.reference.lat,
+              nav.reference.lon,
+              gps.location.raw.lat,
+              gps.location.raw.lon);
+
+      const float distanceM =
+          std::get<0>(movement);
+
+      const float maximumDistanceM =
+          GpsNavigationState::JUMP_ALLOWANCE_M +
+          GpsNavigationState::MAX_HORIZONTAL_SPEED_M_S *
+              static_cast<float>(deltaMs) * 0.001f;
+
+      if (!std::isfinite(distanceM) ||
+          distanceM > maximumDistanceM)
+      {
+        GpsNavigationState::increment(
+            nav.jumpCount);
+
+        nav.reject(GpsNavigationStatus::POSITION_JUMP);
+
+        return;
+      }
+    }
+  }
+
+  nav.reference = gps.location.raw;
+  nav.referenceEpochMs = gps.time;
+  nav.referenceValid = true;
+  nav.lastGoodUs = now;
+
+  if (nav.goodSamples <
+      GpsNavigationState::REQUIRED_SAMPLES)
+  {
+    ++nav.goodSamples;
+  }
+
+  nav.status =
+      nav.goodSamples >=
+          GpsNavigationState::REQUIRED_SAMPLES
+          ? GpsNavigationStatus::READY
+          : GpsNavigationStatus::RECOVERING;
+}
+
+} // namespace
 
 static constexpr std::array<int, 6> BAUDS{
     9600, 115200, 230400, 57600, 38400, 19200,
@@ -42,27 +208,59 @@ int GpsSensor::begin(Stream::ReadWritable* port, int baud)
 
 int GpsSensor::reload(ModelChangeEvent event)
 {
+  (void)event;
+
+  if (!_model.isFeatureActive(FEATURE_GPS))
+  {
+    _model.state.gps.resetDiagnostics();
+  }
+
   return 1;
 }
 
 int GpsSensor::update()
 {
-  if (!_model.isFeatureActive(FEATURE_GPS)) return 0;
+  auto& gps = _model.state.gps;
 
-  if (!_port) return 0;
+  if (!_model.isFeatureActive(FEATURE_GPS))
+  {
+    if (gps.diagnosticSampleSeen ||
+        gps.present ||
+        gps.navigation.epochSeen)
+    {
+      gps.resetDiagnostics();
+    }
+
+    return 0;
+  }
+
+  if (!_port)
+  {
+    gps.present = false;
+    gps.navigation.referenceValid = false;
+
+    gps.navigation.reject(
+        GpsNavigationStatus::NO_RECEIVER);
+
+    return 0;
+  }
 
   if (!_timer.check()) return 0;
 
-  Utils::Stats::Measure measure(_model.state.stats, COUNTER_GPS_READ);
-  auto& gps = _model.state.gps;
+  Utils::Stats::Measure measure(
+      _model.state.stats,
+      COUNTER_GPS_READ);
+
+  const uint32_t now = micros();
+
+  gps.navigation.expire(now);
 
   if (gps.diagnosticSampleSeen &&
-      uint32_t(micros() - gps.lastMsgTs) >=
+      uint32_t(now - gps.lastMsgTs) >=
           GpsState::DIAGNOSTIC_TIMEOUT_US)
   {
     gps.diagnosticExpired = true;
   }
-
   bool updated = false;
   uint8_t buff[32];
   size_t read = 0;
@@ -220,7 +418,13 @@ void GpsSensor::handleReceive()
   {
     // timeout
     _state = _timeoutState;
-    _model.state.gps.present = false;
+    auto& gps = _model.state.gps;
+
+    gps.present = false;
+    gps.navigation.referenceValid = false;
+
+    gps.navigation.reject(
+        GpsNavigationStatus::NO_RECEIVER);
     _model.logger.err().logln("GPS TOUT");
   }
 }
@@ -668,7 +872,8 @@ void GpsSensor::configureGnss()
 
 void GpsSensor::calculateHomeVector() const
 {
-  if (!_model.state.gps.isHomeValid())
+  if (!_model.state.gps.isHomeValid() ||
+      !_model.gpsDiagnosticReady(micros()))
   {
     _model.state.gps.distanceToHome = 0;
     _model.state.gps.directionToHome = 0;
@@ -700,67 +905,101 @@ void GpsSensor::handleCfgValGet() const
 
 void GpsSensor::handleNavPvt() const
 {
-  if (_ubxMsg.length < sizeof(Gps::UbxNavPvt92)) return;
-  const auto& m = *_ubxMsg.getAs<Gps::UbxNavPvt92>();
+  if (_ubxMsg.length < sizeof(Gps::UbxNavPvt92))
+  {
+    return;
+  }
+
+  const auto& m =
+      *_ubxMsg.getAs<Gps::UbxNavPvt92>();
 
   auto& gps = _model.state.gps;
 
-  gps.diagnosticRepeated =
-      gps.diagnosticSampleSeen && gps.time == m.iTow;
+  const uint32_t now = micros();
 
-  gps.diagnosticInvalidLlh = m.flags3.invalidLlh;
-  gps.diagnosticUtcValid = m.valid.validDate && m.valid.validTime;
+  gps.navigation.expire(now);
 
-  gps.fix = m.fixType == 3 && m.flags.gnssFixOk;
+  if (!acceptGpsEpoch(gps, m.iTow, now))
+  {
+    return;
+  }
+
+  gps.diagnosticInvalidLlh =
+      m.flags3.invalidLlh;
+
+  gps.diagnosticUtcValid =
+      m.valid.validDate &&
+      m.valid.validTime;
+
+  gps.fix =
+      m.fixType == 3 &&
+      m.flags.gnssFixOk;
+
   gps.fixType = m.fixType;
   gps.numSats = m.numSV;
 
   gps.time = m.iTow;
-  _model.state.gps.accuracy.pDop = m.pDOP;
-  _model.state.gps.accuracy.horizontal = m.hAcc; // mm
-  _model.state.gps.accuracy.vertical = m.vAcc;   // mm
-  _model.state.gps.accuracy.speed = m.sAcc;      // mm/s
-  _model.state.gps.accuracy.heading = m.headAcc; // deg * 1e5
 
-  _model.state.gps.location.raw.lat = m.lat;
-  _model.state.gps.location.raw.lon = m.lon;
-  _model.state.gps.location.raw.height = m.hSML;
+  gps.accuracy.pDop = m.pDOP;
+  gps.accuracy.horizontal = m.hAcc;
+  gps.accuracy.vertical = m.vAcc;
+  gps.accuracy.speed = m.sAcc;
+  gps.accuracy.heading = m.headAcc;
 
-  _model.state.gps.velocity.raw.groundSpeed = m.gSpeed;
-  _model.state.gps.velocity.raw.heading = m.headMot;
+  gps.location.raw.lat = m.lat;
+  gps.location.raw.lon = m.lon;
+  gps.location.raw.height = m.hSML;
 
-  _model.state.gps.velocity.raw.north = m.velN;
-  _model.state.gps.velocity.raw.east = m.velE;
-  _model.state.gps.velocity.raw.down = m.velD;
-  _model.state.gps.velocity.raw.speed3d =
-      lrintf(std::hypot(static_cast<float>(_model.state.gps.velocity.raw.groundSpeed),
-                        static_cast<float>(_model.state.gps.velocity.raw.down)));
+  gps.velocity.raw.groundSpeed = m.gSpeed;
+  gps.velocity.raw.heading = m.headMot;
 
-  if (m.valid.validDate && m.valid.validTime)
+  gps.velocity.raw.north = m.velN;
+  gps.velocity.raw.east = m.velE;
+  gps.velocity.raw.down = m.velD;
+
+  const float speed3d =
+      std::hypot(
+          static_cast<float>(m.gSpeed),
+          static_cast<float>(m.velD));
+
+  gps.velocity.raw.speed3d =
+      speed3d >= 2147483648.0f
+          ? INT32_MAX
+          : static_cast<int32_t>(lrintf(speed3d));
+
+  if (m.valid.validDate &&
+      m.valid.validTime)
   {
-    _model.state.gps.dateTime.year = m.year;
-    _model.state.gps.dateTime.month = m.month;
-    _model.state.gps.dateTime.day = m.day;
-    _model.state.gps.dateTime.hour = m.hour;
-    _model.state.gps.dateTime.minute = m.min;
-    _model.state.gps.dateTime.second = m.sec;
+    gps.dateTime.year = m.year;
+    gps.dateTime.month = m.month;
+    gps.dateTime.day = m.day;
+    gps.dateTime.hour = m.hour;
+    gps.dateTime.minute = m.min;
+    gps.dateTime.second = m.sec;
+
     int32_t msec = m.nano / 1000000;
+
     if (msec < 0)
     {
       msec += 1000;
     }
-    _model.state.gps.dateTime.msec = msec;
-  }
 
-  const uint32_t now = micros();
+    gps.dateTime.msec = msec;
+  }
 
   gps.interval = gps.diagnosticSampleSeen
       ? uint32_t(now - gps.lastMsgTs)
       : 0u;
 
   gps.lastMsgTs = now;
+
   gps.diagnosticSampleSeen = true;
   gps.diagnosticExpired = false;
+
+  evaluateGpsNavigation(
+      gps,
+      _model.config.gps.minSats,
+      now);
 
   calculateHomeVector();
 }
