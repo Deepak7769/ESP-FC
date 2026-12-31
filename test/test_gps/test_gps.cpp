@@ -1,3 +1,5 @@
+#include "Control/PositionHold.hpp"
+#include <limits>
 #include "Utils/HorizontalEstimator.hpp"
 #include "Control/Actuator.hpp"
 // test/test_gps/test_gps.cpp
@@ -2669,9 +2671,1077 @@ void test_group13c_five_hz_operation()
       1.0f,
       estimator.position().north);
 }
+static Espfc::Control::PositionHoldInput
+group13dInput()
+{
+  Espfc::Control::PositionHoldInput input;
+
+  input.nowUs = 1000000u;
+  input.sampleUs = 1000000u;
+  input.intervalMs = 100u;
+  input.frameId = 1u;
+
+  input.requestValid = true;
+  input.requested = false;
+
+  input.armed = true;
+  input.angleActive = true;
+  input.altitudeActive = true;
+
+  input.navigationReady = true;
+  input.headingReady = true;
+  input.altitudeReady = true;
+
+  input.receiverReady = true;
+
+  return input;
+}
+
+static void group13dAdvance(
+    Espfc::Control::PositionHoldInput& input,
+    uint32_t intervalMs = 100u)
+{
+  input.intervalMs = intervalMs;
+
+  input.sampleUs += intervalMs * 1000u;
+
+  input.nowUs = input.sampleUs;
+}
+
+static void group13dCapture(
+    Espfc::Control::PositionHold& controller,
+    Espfc::Control::PositionHoldInput& input)
+{
+  input.requested = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  input.requested = true;
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.captured());
+}
+
+static float group13dMagnitude(
+    const Espfc::Utils::HorizontalVector& value)
+{
+  return std::sqrt(
+      value.north * value.north +
+      value.east * value.east);
+}
+
+void test_group13d_initial_state()
+{
+  Espfc::Control::PositionHold controller;
+
+  TEST_ASSERT_FALSE(controller.captured());
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+
+  TEST_ASSERT_FALSE(controller.valid(0u));
+}
+
+void test_group13d_boot_request_blocked()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  input.requested = true;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+
+  TEST_ASSERT_FALSE(controller.captured());
+}
+
+void test_group13d_capture_position()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  input.position = {15.0f, -7.0f};
+
+  group13dCapture(controller, input);
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f, 15.0f, output.target.north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f, -7.0f, output.target.east);
+
+  TEST_ASSERT_EQUAL_UINT32(1u, output.frameId);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      group13dMagnitude(output.acceleration));
+}
+
+void test_group13d_stationary_zero_output()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  for (int i = 0; i < 100; ++i)
+  {
+    group13dAdvance(input);
+
+    TEST_ASSERT_TRUE(controller.update(input));
+  }
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      group13dMagnitude(output.acceleration));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      group13dMagnitude(output.integral));
+}
+
+void test_group13d_north_error_direction()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.north = 2.5f;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      -2.5f,
+      output.error.north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      -1.0f,
+      output.desiredVelocity.north);
+
+  TEST_ASSERT_TRUE(output.acceleration.north < 0.0f);
+}
+
+void test_group13d_east_error_direction()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.east = -2.5f;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_TRUE(output.error.east > 0.0f);
+
+  TEST_ASSERT_TRUE(output.acceleration.east > 0.0f);
+}
+
+void test_group13d_position_deadband()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.north = 0.3f;
+  input.position.east = 0.3f;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      group13dMagnitude(output.desiredVelocity));
+}
+
+void test_group13d_velocity_damping()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.velocity.north = 0.8f;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_TRUE(output.acceleration.north < 0.0f);
+}
+
+void test_group13d_diagonal_velocity_limit()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position = {8.0f, 8.0f};
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_TRUE(output.velocityLimited);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      Espfc::Control::PositionHold::MAX_VELOCITY_M_S,
+      group13dMagnitude(output.desiredVelocity));
+}
+
+void test_group13d_acceleration_limit()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position = {8.0f, 8.0f};
+
+  Espfc::Control::PositionHoldOutput output;
+
+  for (int i = 0; i < 20; ++i)
+  {
+    group13dAdvance(input);
+
+    TEST_ASSERT_TRUE(controller.update(input));
+
+    TEST_ASSERT_TRUE(
+        controller.read(input.nowUs, output));
+
+    TEST_ASSERT_TRUE(
+        group13dMagnitude(output.acceleration) <=
+        1.501f);
+  }
+
+  TEST_ASSERT_TRUE(output.accelerationLimited);
+}
+
+void test_group13d_slew_limit()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.north = 5.0f;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_TRUE(output.slewLimited);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.2f,
+      group13dMagnitude(output.acceleration));
+}
+
+void test_group13d_integral_accumulates()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.north = -0.7f;
+
+  for (int i = 0; i < 20; ++i)
+  {
+    group13dAdvance(input);
+
+    TEST_ASSERT_TRUE(controller.update(input));
+  }
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_TRUE(output.integral.north > 0.0f);
+}
+
+void test_group13d_integral_limit()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.north = -1.0f;
+
+  for (int i = 0; i < 500; ++i)
+  {
+    group13dAdvance(input);
+
+    TEST_ASSERT_TRUE(controller.update(input));
+  }
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_TRUE(
+      group13dMagnitude(output.integral) <=
+      0.3501f);
+
+  TEST_ASSERT_TRUE(output.integral.north > 0.30f);
+}
+
+void test_group13d_saturation_freezes_integral()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.north = -1.0f;
+
+  input.saturated = true;
+
+  for (int i = 0; i < 30; ++i)
+  {
+    group13dAdvance(input);
+
+    TEST_ASSERT_TRUE(controller.update(input));
+  }
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_TRUE(output.integralFrozen);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      group13dMagnitude(output.integral));
+}
+
+void test_group13d_duplicate_sample()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.north = -0.7f;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  Espfc::Control::PositionHoldOutput before;
+  Espfc::Control::PositionHoldOutput after;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, before));
+
+  for (int i = 0; i < 100; ++i)
+  {
+    input.nowUs += 1000u;
+
+    TEST_ASSERT_TRUE(controller.update(input));
+  }
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, after));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.00001f,
+      before.integral.north,
+      after.integral.north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.00001f,
+      before.acceleration.north,
+      after.acceleration.north);
+}
+
+void test_group13d_stale_measurement()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.nowUs += 499999u;
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  ++input.nowUs;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+
+  TEST_ASSERT_FALSE(controller.captured());
+}
+
+void test_group13d_invalid_interval()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  group13dAdvance(input, 19u);
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+}
+
+void test_group13d_backward_sample()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.sampleUs -= 100000u;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_FALSE(controller.captured());
+}
+
+void test_group13d_timer_rollover()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  input.nowUs = 0xffff0000u;
+  input.sampleUs = input.nowUs;
+
+  group13dCapture(controller, input);
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.valid(input.nowUs));
+}
+
+void test_group13d_frame_change()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.frameId = 2u;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+
+  TEST_ASSERT_FALSE(controller.captured());
+
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(
+          Espfc::Control::PositionHoldStatus::FRAME_CHANGED),
+      static_cast<int>(controller.status()));
+}
+
+void test_group13d_zero_frame_rejected()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  controller.update(input);
+
+  input.requested = true;
+  input.frameId = 0u;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+}
+
+void test_group13d_excessive_error()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.north = 16.0f;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+}
+
+void test_group13d_fast_capture_rejected()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  controller.update(input);
+
+  input.requested = true;
+
+  input.velocity.north = 0.6f;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_FALSE(controller.captured());
+}
+
+void test_group13d_saturated_capture_rejected()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  controller.update(input);
+
+  input.requested = true;
+  input.saturated = true;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_FALSE(controller.captured());
+}
+
+void test_group13d_pilot_override()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.rollStick = 0.15f;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_FALSE(controller.captured());
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+}
+
+void test_group13d_diagonal_override()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.rollStick = 0.08f;
+  input.pitchStick = 0.08f;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+}
+
+void test_group13d_invalid_stick()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.pitchStick =
+      std::numeric_limits<float>::quiet_NaN();
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+}
+
+void test_group13d_navigation_loss()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.navigationReady = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  input.navigationReady = true;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+}
+
+void test_group13d_heading_loss()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.headingReady = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_FALSE(controller.captured());
+}
+
+void test_group13d_altitude_loss()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.altitudeReady = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_FALSE(controller.captured());
+}
+
+void test_group13d_angle_loss()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.angleActive = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+}
+
+void test_group13d_altitude_mode_loss()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.altitudeActive = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+}
+
+void test_group13d_disarm_reset()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.armed = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_FALSE(controller.captured());
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+}
+
+void test_group13d_failsafe()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.failsafe = true;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+}
+
+void test_group13d_receiver_loss()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.receiverReady = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+}
+
+void test_group13d_invalid_release()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.requested = false;
+  input.requestValid = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+
+  input.requestValid = true;
+  input.requested = true;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+}
+
+void test_group13d_manual_recovery()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.navigationReady = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  input.navigationReady = true;
+
+  input.requested = false;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_FALSE(controller.releaseRequired());
+
+  input.position = {5.0f, 3.0f};
+
+  input.requested = true;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      5.0f,
+      output.target.north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      3.0f,
+      output.target.east);
+}
+
+void test_group13d_nan_position()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.position.north =
+      std::numeric_limits<float>::quiet_NaN();
+
+  TEST_ASSERT_FALSE(controller.update(input));
+}
+
+void test_group13d_infinite_velocity()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  input.velocity.east =
+      std::numeric_limits<float>::infinity();
+
+  TEST_ASSERT_FALSE(controller.update(input));
+}
+
+void test_group13d_invalid_read_clears_values()
+{
+  Espfc::Control::PositionHold controller;
+
+  Espfc::Control::PositionHoldOutput output;
+
+  output.valid = true;
+  output.frameId = 99u;
+  output.acceleration = {5.0f, 5.0f};
+
+  TEST_ASSERT_FALSE(controller.read(0u, output));
+
+  TEST_ASSERT_FALSE(output.valid);
+
+  TEST_ASSERT_EQUAL_UINT32(0u, output.frameId);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      group13dMagnitude(output.acceleration));
+}
+
+void test_group13d_reset()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  group13dCapture(controller, input);
+
+  controller.reset();
+
+  TEST_ASSERT_FALSE(controller.captured());
+
+  TEST_ASSERT_TRUE(controller.releaseRequired());
+
+  TEST_ASSERT_FALSE(controller.valid(input.nowUs));
+
+  TEST_ASSERT_FALSE(controller.update(input));
+}
+
+void test_group13d_five_hz()
+{
+  Espfc::Control::PositionHold controller;
+
+  auto input = group13dInput();
+
+  input.intervalMs = 200u;
+
+  group13dCapture(controller, input);
+
+  input.position.north = 5.0f;
+
+  group13dAdvance(input, 200u);
+
+  TEST_ASSERT_TRUE(controller.update(input));
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      controller.read(input.nowUs, output));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.4f,
+      group13dMagnitude(output.acceleration));
+}
+
+void test_group13d_model_disarmed()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  group13bFeed(f, pvt);
+
+  pvt.iTow += 100u;
+
+  group13bFeed(f, pvt);
+
+  const uint32_t now =
+      f.model.state.gps.lastMsgTs;
+
+  const auto input =
+      f.model.positionHoldInput(
+          now,
+          true,
+          true);
+
+  TEST_ASSERT_TRUE(input.navigationReady);
+
+  TEST_ASSERT_FALSE(input.armed);
+
+  TEST_ASSERT_FALSE(input.altitudeActive);
+
+  Espfc::Control::PositionHold controller;
+
+  TEST_ASSERT_FALSE(controller.update(input));
+
+  TEST_ASSERT_FALSE(controller.captured());
+}
+
+void test_group13d_model_gps_loss()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  group13bFeed(f, pvt);
+
+  pvt.iTow += 100u;
+
+  group13bFeed(f, pvt);
+
+  auto& gps = f.model.state.gps;
+
+  const auto valid =
+      f.model.positionHoldInput(
+          gps.lastMsgTs,
+          false,
+          true);
+
+  TEST_ASSERT_TRUE(valid.navigationReady);
+
+  pvt.iTow += 100u;
+  pvt.hAcc = 9000u;
+
+  group13bFeed(f, pvt);
+
+  const auto invalid =
+      f.model.positionHoldInput(
+          gps.lastMsgTs,
+          false,
+          true);
+
+  TEST_ASSERT_FALSE(invalid.navigationReady);
+
+  TEST_ASSERT_EQUAL_UINT32(0u, invalid.frameId);
+}
 int main()
 {
   UNITY_BEGIN();
+  RUN_TEST(test_group13d_initial_state);
+  RUN_TEST(test_group13d_boot_request_blocked);
+  RUN_TEST(test_group13d_capture_position);
+  RUN_TEST(test_group13d_stationary_zero_output);
+  RUN_TEST(test_group13d_north_error_direction);
+  RUN_TEST(test_group13d_east_error_direction);
+  RUN_TEST(test_group13d_position_deadband);
+  RUN_TEST(test_group13d_velocity_damping);
+  RUN_TEST(test_group13d_diagonal_velocity_limit);
+  RUN_TEST(test_group13d_acceleration_limit);
+  RUN_TEST(test_group13d_slew_limit);
+  RUN_TEST(test_group13d_integral_accumulates);
+  RUN_TEST(test_group13d_integral_limit);
+  RUN_TEST(test_group13d_saturation_freezes_integral);
+  RUN_TEST(test_group13d_duplicate_sample);
+  RUN_TEST(test_group13d_stale_measurement);
+  RUN_TEST(test_group13d_invalid_interval);
+  RUN_TEST(test_group13d_backward_sample);
+  RUN_TEST(test_group13d_timer_rollover);
+  RUN_TEST(test_group13d_frame_change);
+  RUN_TEST(test_group13d_zero_frame_rejected);
+  RUN_TEST(test_group13d_excessive_error);
+  RUN_TEST(test_group13d_fast_capture_rejected);
+  RUN_TEST(test_group13d_saturated_capture_rejected);
+  RUN_TEST(test_group13d_pilot_override);
+  RUN_TEST(test_group13d_diagonal_override);
+  RUN_TEST(test_group13d_invalid_stick);
+  RUN_TEST(test_group13d_navigation_loss);
+  RUN_TEST(test_group13d_heading_loss);
+  RUN_TEST(test_group13d_altitude_loss);
+  RUN_TEST(test_group13d_angle_loss);
+  RUN_TEST(test_group13d_altitude_mode_loss);
+  RUN_TEST(test_group13d_disarm_reset);
+  RUN_TEST(test_group13d_failsafe);
+  RUN_TEST(test_group13d_receiver_loss);
+  RUN_TEST(test_group13d_invalid_release);
+  RUN_TEST(test_group13d_manual_recovery);
+  RUN_TEST(test_group13d_nan_position);
+  RUN_TEST(test_group13d_infinite_velocity);
+  RUN_TEST(test_group13d_invalid_read_clears_values);
+  RUN_TEST(test_group13d_reset);
+  RUN_TEST(test_group13d_five_hz);
+  RUN_TEST(test_group13d_model_disarmed);
+  RUN_TEST(test_group13d_model_gps_loss);
 
   RUN_TEST(test_distance_north);
   RUN_TEST(test_distance_zero_at_same_position);

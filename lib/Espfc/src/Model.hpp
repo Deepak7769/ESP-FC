@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Event.hpp"
+#include "Control/PositionHold.hpp"
 #include "ModelConfig.hpp"
 #include "ModelState.hpp"
 #include "Stream/ReadWritable.hpp"
@@ -165,6 +166,88 @@ public:
     frameId = estimator.frameId();
 
     return true;
+  }
+  Control::PositionHoldInput positionHoldInput(
+      uint32_t now,
+      bool requested,
+      bool requestValid) const
+  {
+    Control::PositionHoldInput result;
+
+    result.nowUs = now;
+    result.requested = requested;
+    result.requestValid = requestValid;
+
+    const auto& input = state.input;
+
+    result.armed =
+        isModeActive(MODE_ARMED);
+
+    result.angleActive =
+        isModeActive(MODE_ANGLE) &&
+        !isModeActive(MODE_HORIZON) &&
+        !isModeActive(MODE_SPORT);
+
+    result.altitudeActive =
+        isModeActive(MODE_ALTHOLD) &&
+        !state.altitude.health.blocked;
+
+    result.failsafe =
+        state.failsafe.phase != FC_FAILSAFE_IDLE ||
+        isModeActive(MODE_FAILSAFE) ||
+        isSwitchActive(MODE_FAILSAFE) ||
+        input.rxLoss ||
+        input.rxFailSafe;
+
+    result.receiverReady =
+        input.frameCount >= 5u &&
+        input.channelsValid &&
+        !input.armReleaseRequired &&
+        !result.failsafe &&
+        uint32_t(now - input.signalTime) < 200000u;
+
+    if (result.receiverReady)
+    {
+      result.rollStick = input.ch[AXIS_ROLL];
+      result.pitchStick = input.ch[AXIS_PITCH];
+    }
+
+    result.navigationReady =
+        readHorizontalEstimate(
+            now,
+            result.position,
+            result.velocity,
+            result.frameId);
+
+    if (result.navigationReady)
+    {
+      const auto& estimator =
+          state.gps.navigation.horizontal;
+
+      result.sampleUs = estimator.lastUpdateUs();
+
+      result.intervalMs = estimator.intervalMs();
+    }
+
+    if (result.armed &&
+        result.angleActive &&
+        result.altitudeActive &&
+        result.receiverReady &&
+        result.navigationReady)
+    {
+      result.headingReady =
+          headingReady(now) &&
+          !state.mode.headingBlocked;
+
+      result.altitudeReady =
+          altitudeReady(now) &&
+          !isThrottleLow();
+
+      result.saturated =
+          state.output.saturated;
+    }
+
+    return result;
   }
 
   bool accelActive() const
