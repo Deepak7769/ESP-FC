@@ -3697,7 +3697,7 @@ void test_group13d_model_gps_loss()
   TEST_ASSERT_EQUAL_UINT32(0u, invalid.frameId);
 }
 
-The following synthetic coordinate convention is used only in native tests. It does not establish the installed aircraft's conventions.
+// Synthetic coordinate convention for native tests only.
 static Espfc::Control::PositionAxes
 group13eTestAxes()
 {
