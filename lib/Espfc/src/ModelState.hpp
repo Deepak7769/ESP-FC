@@ -14,6 +14,7 @@
 #include "Utils/Filter.hpp"
 #include "Utils/GyroHealth.hpp"
 #include "Utils/AccelHealth.hpp"
+#include "Utils/RxVoltageDisplay.hpp"
 #include "Utils/SeqLockWrapper.hpp"
 #include "Utils/Stats.hpp"
 #include "Utils/Timer.hpp"
@@ -828,6 +829,7 @@ struct ModelState
   Connect::StatusLed led;
 
   BatteryState battery;
+  Utils::RxVoltageDisplay rxVoltageDisplay{};
 
   MixerConfig currentMixer;
   MixerConfig customMixer;

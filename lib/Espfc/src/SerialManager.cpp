@@ -272,7 +272,19 @@ void SerialManager::processMsp(SerialPortState& ss)
       {
         if (ss.mspRequest.isCmd())
         {
-          _msp.processCommand(ss.mspRequest, ss.mspResponse, *ss.stream);
+          bool useRxVoltageDisplay = false;
+
+#if defined(ESPFC_RX_INA219_DISPLAY) && defined(ESPFC_SERIAL_0)
+          useRxVoltageDisplay =
+              &ss == &_model.state.serial[SERIAL_UART_0];
+#endif
+
+          _msp.processCommand(
+              ss.mspRequest,
+              ss.mspResponse,
+              *ss.stream,
+              useRxVoltageDisplay);
+
           _msp.sendResponse(ss.mspResponse, *ss.stream);
           _msp.postCommand();
         }

@@ -499,6 +499,227 @@ void test_msp_set_rx_config_rejects_short_payload()
   TEST_ASSERT_EQUAL_INT16(before, model.config.input.maxCheck);
 }
 
+static uint16_t rxDisplayReadU16(
+    const MspResponse& response,
+    size_t offset)
+{
+  return static_cast<uint16_t>(
+      static_cast<uint16_t>(response.data[offset]) |
+      (static_cast<uint16_t>(response.data[offset + 1]) << 8));
+}
+
+static void rxDisplayRequest(
+    Model& model,
+    MspResponse& response,
+    uint16_t command,
+    bool display)
+{
+  MspProcessor processor(model);
+  MockSerialStream serial;
+  MspMessage message;
+
+  message.cmd = command;
+  message.version = MSP_V1;
+
+  processor.processCommand(
+      message,
+      response,
+      serial,
+      display);
+}
+
+void test_rx_voltage_display_startup()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(100u);
+
+  Model model;
+  model.state.battery.voltage = 11.10f;
+
+  MspResponse response;
+  rxDisplayRequest(model, response, MSP_ANALOG, true);
+
+  TEST_ASSERT_EQUAL_INT(1, response.result);
+  TEST_ASSERT_EQUAL_UINT16(9, response.len);
+  TEST_ASSERT_EQUAL_UINT8(0, response.data[0]);
+  TEST_ASSERT_EQUAL_UINT16(0, rxDisplayReadU16(response, 7));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f, 11.10f, model.state.battery.voltage);
+}
+
+void test_rx_voltage_display_valid_measurement()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1200u);
+
+  Model model;
+  model.state.battery.voltage = 11.10f;
+  model.state.battery.current = 2.50f;
+
+  model.state.rxVoltageDisplay.accept(12480u, 1000u);
+
+  MspResponse response;
+  rxDisplayRequest(model, response, MSP_ANALOG, true);
+
+  TEST_ASSERT_EQUAL_UINT16(9, response.len);
+  TEST_ASSERT_EQUAL_UINT8(125, response.data[0]);
+  TEST_ASSERT_EQUAL_UINT16(1248, rxDisplayReadU16(response, 7));
+  TEST_ASSERT_EQUAL_UINT16(250, rxDisplayReadU16(response, 5));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f, 11.10f, model.state.battery.voltage);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f, 2.50f, model.state.battery.current);
+}
+
+void test_rx_voltage_display_timeout_boundary()
+{
+  Model model;
+  model.state.rxVoltageDisplay.accept(12480u, 1000u);
+
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1999u);
+
+  MspResponse before;
+  rxDisplayRequest(model, before, MSP_ANALOG, true);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      1248, rxDisplayReadU16(before, 7));
+
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(2000u);
+
+  MspResponse expired;
+  rxDisplayRequest(model, expired, MSP_ANALOG, true);
+
+  TEST_ASSERT_EQUAL_UINT8(0, expired.data[0]);
+  TEST_ASSERT_EQUAL_UINT16(
+      0, rxDisplayReadU16(expired, 7));
+
+  TEST_ASSERT_TRUE(
+      model.state.rxVoltageDisplay.status(2000u) ==
+      Utils::RxVoltageDisplay::Status::STALE);
+}
+
+void test_rx_voltage_display_invalid_and_recovery()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1500u);
+
+  Model model;
+  auto& display = model.state.rxVoltageDisplay;
+
+  display.accept(12480u, 1000u);
+
+  display.invalidate(
+      Utils::RxVoltageDisplay::Status::SENSOR_ERROR);
+
+  MspResponse failed;
+  rxDisplayRequest(model, failed, MSP_ANALOG, true);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, rxDisplayReadU16(failed, 7));
+
+  display.accept(26001u, 1200u);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(1500u));
+
+  display.accept(0u, 1300u);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(1500u));
+
+  display.accept(12340u, 1400u);
+
+  MspResponse recovered;
+  rxDisplayRequest(model, recovered, MSP_ANALOG, true);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      1234, rxDisplayReadU16(recovered, 7));
+}
+
+void test_rx_voltage_display_other_msp_clients()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1100u);
+
+  Model model;
+  model.state.battery.voltage = 11.10f;
+  model.state.rxVoltageDisplay.accept(12480u, 1000u);
+
+  MspResponse standard;
+  rxDisplayRequest(model, standard, MSP_ANALOG, false);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      1110, rxDisplayReadU16(standard, 7));
+
+  MspResponse external;
+  rxDisplayRequest(model, external, MSP_ANALOG, true);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      1248, rxDisplayReadU16(external, 7));
+}
+
+void test_rx_voltage_display_battery_state_unchanged()
+{
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1100u);
+
+  Model model;
+
+  model.state.battery.voltage = 11.10f;
+  model.state.battery.cells = 3;
+  model.state.battery.cellVoltage = 3.70f;
+  model.state.battery.samples = 0;
+  model.state.battery.percentage = 50.0f;
+
+  const bool warningBefore =
+      model.state.battery.warn(380);
+
+  model.state.rxVoltageDisplay.accept(12480u, 1000u);
+
+  MspResponse response;
+  rxDisplayRequest(model, response, MSP_BATTERY_STATE, true);
+
+  TEST_ASSERT_EQUAL_UINT16(11, response.len);
+  TEST_ASSERT_EQUAL_UINT8(3, response.data[0]);
+  TEST_ASSERT_EQUAL_UINT16(
+      1110, rxDisplayReadU16(response, 9));
+
+  model.state.rxVoltageDisplay.invalidate(
+      Utils::RxVoltageDisplay::Status::INVALID);
+
+  TEST_ASSERT_EQUAL(
+      warningBefore,
+      model.state.battery.warn(380));
+
+  TEST_ASSERT_TRUE(warningBefore);
+
+  TEST_ASSERT_EQUAL_INT(3, model.state.battery.cells);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f, 50.0f, model.state.battery.percentage);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f, 11.10f, model.state.battery.voltage);
+}
+
+void test_rx_voltage_display_timer_rollover()
+{
+  Utils::RxVoltageDisplay display;
+
+  const uint32_t start = 0xffffff00u;
+
+  display.accept(12480u, start);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      12480,
+      display.millivolts(uint32_t(start + 999u)));
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0,
+      display.millivolts(uint32_t(start + 1000u)));
+
+  TEST_ASSERT_TRUE(
+      display.status(uint32_t(start + 1001u)) ==
+      Utils::RxVoltageDisplay::Status::STALE);
+}
 void test_msp_set_battery_config_payload_size()
 {
   Model model;
@@ -966,6 +1187,13 @@ int main(int argc, char** argv)
   RUN_TEST(test_msp_set_rc_deadband_rejects_short_payload);
   RUN_TEST(test_msp_set_rx_config_rejects_short_payload);
   RUN_TEST(test_msp_set_battery_config_payload_size);
+  RUN_TEST(test_rx_voltage_display_startup);
+  RUN_TEST(test_rx_voltage_display_valid_measurement);
+  RUN_TEST(test_rx_voltage_display_timeout_boundary);
+  RUN_TEST(test_rx_voltage_display_invalid_and_recovery);
+  RUN_TEST(test_rx_voltage_display_other_msp_clients);
+  RUN_TEST(test_rx_voltage_display_battery_state_unchanged);
+  RUN_TEST(test_rx_voltage_display_timer_rollover);
   RUN_TEST(test_msp_set_rx_config_accepts_mandatory_prefix);
   RUN_TEST(test_msp_set_servo_configuration_payload_size);
   RUN_TEST(test_msp_set_vtx_config_rejects_short_payload);

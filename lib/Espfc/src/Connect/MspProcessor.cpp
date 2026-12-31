@@ -135,7 +135,11 @@ bool MspProcessor::parse(uint8_t c, MspMessage& msg)
   return !msg.isIdle();
 }
 
-void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWritable& s)
+void MspProcessor::processCommand(
+    MspMessage& m,
+    MspResponse& r,
+    Stream::ReadWritable& s,
+    bool useRxVoltageDisplay)
 {
   r.cmd = m.cmd;
   r.version = m.version;
@@ -460,13 +464,24 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       break;
     }
 
-    case MSP_ANALOG:
-      r.writeU8(toVbatVoltageLegacy(_model.state.battery.voltage)); // voltage in 0.1V
-      r.writeU16(0);                                                // mah drawn
-      r.writeU16(_model.getRssi());                                 // rssi
-      r.writeU16(toIbatCurrent(_model.state.battery.current));      // amperage in 0.01A
-      r.writeU16(toVbatVoltage(_model.state.battery.voltage));      // voltage in 0.01V
+    case MSP_ANALOG: {
+      float voltage = _model.state.battery.voltage;
+
+      if (useRxVoltageDisplay)
+      {
+        const uint16_t millivolts =
+            _model.state.rxVoltageDisplay.millivolts(millis());
+
+        voltage = static_cast<float>(millivolts) * 0.001f;
+      }
+
+      r.writeU8(toVbatVoltageLegacy(voltage));
+      r.writeU16(0);
+      r.writeU16(_model.getRssi());
+      r.writeU16(toIbatCurrent(_model.state.battery.current));
+      r.writeU16(toVbatVoltage(voltage));
       break;
+    }
 
     case MSP_FEATURE_CONFIG:
       r.writeU32(_model.config.featureMask);

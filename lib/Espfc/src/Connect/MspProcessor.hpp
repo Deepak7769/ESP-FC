@@ -13,7 +13,11 @@ class MspProcessor
 public:
   MspProcessor(Model& model);
   bool parse(uint8_t c, MspMessage& msg);
-  void processCommand(MspMessage& m, MspResponse& r, Stream::ReadWritable& s);
+  void processCommand(
+      MspMessage& m,
+      MspResponse& r,
+      Stream::ReadWritable& s,
+      bool useRxVoltageDisplay = false);
   void processEsc4way();
   void processRestart();
   void serializeFlashData(MspResponse& r, uint32_t address, const uint16_t size, bool useLegacyFormat,
