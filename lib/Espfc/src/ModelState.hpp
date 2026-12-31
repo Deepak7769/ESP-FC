@@ -7,6 +7,7 @@
 #include "Connect/StatusLed.hpp"
 #include "Control/Pid.hpp"
 #include "Utils/AltitudeHold.hpp"
+#include "Utils/HorizontalEstimator.hpp"
 #include "Hal/HwTimer.hpp"
 #include "ModelConfig.hpp"
 #include "Stream/ReadWritable.hpp"
@@ -523,6 +524,7 @@ enum class GpsNavigationStatus : uint8_t
 
 struct GpsNavigationState
 {
+  Utils::HorizontalEstimator horizontal;
   static constexpr uint32_t TIMEOUT_US = 500000u;
   static constexpr uint32_t WEEK_MS = 604800000u;
 
@@ -576,10 +578,22 @@ struct GpsNavigationState
   {
     goodSamples = 0;
     status = reason;
+
+    if (reason == GpsNavigationStatus::STALE)
+    {
+      horizontal.invalidate(
+          Utils::HorizontalStatus::STALE);
+    }
+    else
+    {
+      horizontal.invalidate();
+    }
   }
 
   void expire(uint32_t now)
   {
+    horizontal.expire(now);
+
     if (referenceValid &&
         uint32_t(now - lastGoodUs) >= TIMEOUT_US)
     {
@@ -589,6 +603,7 @@ struct GpsNavigationState
           status == GpsNavigationStatus::RECOVERING)
       {
         increment(staleCount);
+
         reject(GpsNavigationStatus::STALE);
       }
     }
@@ -604,7 +619,27 @@ struct GpsNavigationState
 
   void reset()
   {
-    *this = GpsNavigationState{};
+    horizontal.reset();
+
+    goodSamples = 0;
+
+    epochSeen = false;
+    referenceValid = false;
+
+    lastEpochMs = 0;
+    lastEpochUs = 0;
+    lastGoodUs = 0;
+
+    referenceEpochMs = 0;
+
+    reference = GpsCoordinate<int32_t>{};
+
+    duplicateCount = 0;
+    outOfOrderCount = 0;
+    jumpCount = 0;
+    staleCount = 0;
+
+    status = GpsNavigationStatus::NO_SAMPLE;
   }
 };
 

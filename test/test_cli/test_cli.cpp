@@ -1,3 +1,4 @@
+#include "Utils/HorizontalEstimator.hpp"
 #include <Connect/Cli.hpp>
 #include <Hal/Ble.hpp>
 #include <Stream/Printer.hpp>
@@ -1045,9 +1046,137 @@ void test_cli_group13b_reject_invalid_home()
       result.find("Home position set") ==
           std::string::npos);
 }
+void test_cli_group13c_horizontal_unavailable()
+{
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(3000000UL);
+
+  Model model;
+
+  Cli cli{model};
+
+  CliCmd cmd;
+
+  cli.process('#', cmd, printer);
+
+  model.config.featureMask |= Espfc::FEATURE_GPS;
+
+  stream.flush();
+
+  for (char c : std::string("gps\n"))
+  {
+    cli.process(c, cmd, printer);
+  }
+
+  const auto result = stream.str();
+
+  TEST_ASSERT_TRUE(
+      result.find(
+          "Horizontal estimator: GPS UNAVAILABLE") !=
+      std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find(
+          "Horizontal estimate: N/A") !=
+      std::string::npos);
+}
+
+void test_cli_group13c_horizontal_ready()
+{
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(3000000UL);
+
+  Model model;
+
+  Cli cli{model};
+
+  CliCmd cmd;
+
+  cli.process('#', cmd, printer);
+
+  model.config.featureMask |= Espfc::FEATURE_GPS;
+
+  auto& gps = model.state.gps;
+
+  gps.present = true;
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.numSats = 12;
+
+  gps.diagnosticSampleSeen = true;
+  gps.lastMsgTs = 2999000u;
+
+  gps.accuracy.horizontal = 1500u;
+  gps.accuracy.speed = 200u;
+
+  gps.navigation.referenceValid = true;
+  gps.navigation.lastGoodUs = 2999000u;
+
+  gps.navigation.goodSamples =
+      Espfc::GpsNavigationState::REQUIRED_SAMPLES;
+
+  gps.navigation.status =
+      Espfc::GpsNavigationStatus::READY;
+
+  Espfc::Utils::HorizontalMeasurement measurement;
+
+  measurement.latitude = 285000000;
+  measurement.longitude = 772000000;
+
+  measurement.velocityNorth = 1000;
+  measurement.velocityEast = -500;
+
+  measurement.epochMs = 1000u;
+  measurement.receivedUs = 2799000u;
+
+  for (uint8_t i = 0; i < 3u; ++i)
+  {
+    TEST_ASSERT_TRUE(
+        gps.navigation.horizontal.update(
+            measurement));
+
+    measurement.epochMs += 100u;
+    measurement.receivedUs += 100000u;
+  }
+
+  stream.flush();
+
+  for (char c : std::string("gps\n"))
+  {
+    cli.process(c, cmd, printer);
+  }
+
+  const auto result = stream.str();
+
+  TEST_ASSERT_TRUE(
+      result.find("Horizontal estimator: READY") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Horizontal frame ID: 1") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("North velocity (m/s): 1.000") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("East velocity (m/s): -0.500") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Horizontal interval (ms): 100") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Position Hold: NOT IMPLEMENTED") !=
+          std::string::npos);
+}
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_cli_group13c_horizontal_unavailable);
+  RUN_TEST(test_cli_group13c_horizontal_ready);
   RUN_TEST(test_cli_group12_resources);
   RUN_TEST(test_cli_group12_observed_loop_period);
   RUN_TEST(test_cli_group13_gps_diagnostics);

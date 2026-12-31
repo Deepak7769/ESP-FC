@@ -1,3 +1,4 @@
+#include "Utils/HorizontalEstimator.hpp"
 #include "Control/Actuator.hpp"
 // test/test_gps/test_gps.cpp
 // Tests for GPS math, UBX/NMEA parsers and GpsSensor message handlers
@@ -1694,6 +1695,980 @@ void test_group13b_counter_saturation()
 
   TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, counter);
 }
+static Espfc::Utils::HorizontalMeasurement
+group13cMeasurement()
+{
+  Espfc::Utils::HorizontalMeasurement m;
+
+  m.latitude = 0;
+  m.longitude = 0;
+
+  m.velocityNorth = 0;
+  m.velocityEast = 0;
+
+  m.epochMs = 1000u;
+  m.receivedUs = 1000000u;
+
+  return m;
+}
+
+static void group13cAdvance(
+    Espfc::Utils::HorizontalMeasurement& m,
+    uint32_t intervalMs = 100u)
+{
+  m.epochMs =
+      (m.epochMs + intervalMs) %
+      Espfc::Utils::HorizontalEstimator::WEEK_MS;
+
+  m.receivedUs += intervalMs * 1000u;
+}
+
+static void group13cQualify(
+    Espfc::Utils::HorizontalEstimator& estimator,
+    Espfc::Utils::HorizontalMeasurement& m)
+{
+  for (uint8_t i = 0; i < 3u; ++i)
+  {
+    TEST_ASSERT_TRUE(estimator.update(m));
+
+    if (i < 2u)
+    {
+      group13cAdvance(m);
+    }
+  }
+}
+
+void test_group13c_initial_state()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  TEST_ASSERT_FALSE(estimator.initialized());
+  TEST_ASSERT_FALSE(estimator.ready(0u));
+
+  TEST_ASSERT_EQUAL_UINT32(
+      0u,
+      estimator.frameId());
+
+  TEST_ASSERT_EQUAL_UINT8(
+      0u,
+      estimator.acceptedSamples());
+}
+
+void test_group13c_origin_initialization()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.latitude = 285000000;
+  m.longitude = 772000000;
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_TRUE(estimator.initialized());
+  TEST_ASSERT_FALSE(estimator.ready(m.receivedUs));
+
+  TEST_ASSERT_EQUAL_INT32(
+      m.latitude,
+      estimator.originLatitude());
+
+  TEST_ASSERT_EQUAL_INT32(
+      m.longitude,
+      estimator.originLongitude());
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      estimator.position().north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      estimator.position().east);
+
+  TEST_ASSERT_EQUAL_UINT32(
+      1u,
+      estimator.frameId());
+}
+
+void test_group13c_qualification()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_FALSE(estimator.ready(m.receivedUs));
+
+  group13cAdvance(m);
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_FALSE(estimator.ready(m.receivedUs));
+
+  group13cAdvance(m);
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_TRUE(estimator.ready(m.receivedUs));
+
+  TEST_ASSERT_EQUAL_UINT8(
+      3u,
+      estimator.acceptedSamples());
+}
+
+void test_group13c_north_projection()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  Espfc::Utils::HorizontalVector p;
+
+  TEST_ASSERT_TRUE(
+      estimator.project(1000, 0, p));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.02f,
+      11.0574f,
+      p.north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      p.east);
+}
+
+void test_group13c_east_projection()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  Espfc::Utils::HorizontalVector p;
+
+  TEST_ASSERT_TRUE(
+      estimator.project(0, 1000, p));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.02f,
+      11.1319f,
+      p.east);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      p.north);
+}
+
+void test_group13c_south_west_projection()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  Espfc::Utils::HorizontalVector p;
+
+  TEST_ASSERT_TRUE(
+      estimator.project(-1000, -1000, p));
+
+  TEST_ASSERT_TRUE(p.north < 0.0f);
+  TEST_ASSERT_TRUE(p.east < 0.0f);
+}
+
+void test_group13c_latitude_scaling()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.latitude = 600000000;
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  Espfc::Utils::HorizontalVector p;
+
+  TEST_ASSERT_TRUE(
+      estimator.project(600000000, 1000, p));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.03f,
+      5.580f,
+      p.east);
+}
+
+void test_group13c_date_line_east()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.longitude = 1799999950;
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  Espfc::Utils::HorizontalVector p;
+
+  TEST_ASSERT_TRUE(
+      estimator.project(0, -1799999950, p));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.02f,
+      1.1132f,
+      p.east);
+}
+
+void test_group13c_date_line_west()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.longitude = -1799999950;
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  Espfc::Utils::HorizontalVector p;
+
+  TEST_ASSERT_TRUE(
+      estimator.project(0, 1799999950, p));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.02f,
+      -1.1132f,
+      p.east);
+}
+
+void test_group13c_velocity_units()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.velocityNorth = 1500;
+  m.velocityEast = -750;
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      1.5f,
+      estimator.velocity().north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      -0.75f,
+      estimator.velocity().east);
+}
+
+void test_group13c_velocity_filter()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  group13cAdvance(m);
+
+  m.velocityNorth = 1000;
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.285714f,
+      estimator.velocity().north);
+}
+
+void test_group13c_stationary_position()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  for (int i = 0; i < 100; ++i)
+  {
+    TEST_ASSERT_TRUE(estimator.update(m));
+
+    group13cAdvance(m);
+  }
+
+  TEST_ASSERT_TRUE(estimator.ready(m.receivedUs));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      estimator.position().north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      estimator.position().east);
+}
+
+void test_group13c_constant_north_velocity()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.velocityNorth = 1000;
+
+  for (int i = 0; i <= 10; ++i)
+  {
+    m.latitude = i * 9;
+
+    TEST_ASSERT_TRUE(estimator.update(m));
+
+    if (i < 10)
+    {
+      group13cAdvance(m);
+    }
+  }
+
+  TEST_ASSERT_TRUE(estimator.ready(m.receivedUs));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.03f,
+      1.0f,
+      estimator.position().north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      1.0f,
+      estimator.velocity().north);
+}
+
+void test_group13c_position_correction()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  group13cAdvance(m);
+
+  m.latitude = 100;
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_TRUE(
+      estimator.position().north > 0.0f);
+
+  TEST_ASSERT_TRUE(
+      estimator.position().north < 1.1058f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.005f,
+      0.1301f,
+      estimator.position().north);
+}
+
+void test_group13c_invalid_latitude()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.latitude = 900000001;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  TEST_ASSERT_FALSE(estimator.initialized());
+
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(
+          Espfc::Utils::HorizontalStatus::INVALID_COORDINATES),
+      static_cast<int>(estimator.status()));
+}
+
+void test_group13c_invalid_longitude()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.longitude = 1800000001;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  TEST_ASSERT_FALSE(estimator.initialized());
+}
+
+void test_group13c_polar_limit()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.latitude = 850000001;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  m.latitude = -850000001;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  m.latitude = 850000000;
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+}
+
+void test_group13c_excessive_velocity()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.velocityNorth = 25001;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(
+          Espfc::Utils::HorizontalStatus::INVALID_VELOCITY),
+      static_cast<int>(estimator.status()));
+}
+
+void test_group13c_diagonal_velocity_limit()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.velocityNorth = 20000;
+  m.velocityEast = 20000;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  TEST_ASSERT_FALSE(estimator.ready(m.receivedUs));
+}
+
+void test_group13c_duplicate_epoch()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  m.receivedUs += 100000u;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  TEST_ASSERT_FALSE(estimator.initialized());
+
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(
+          Espfc::Utils::HorizontalStatus::INVALID_INTERVAL),
+      static_cast<int>(estimator.status()));
+}
+
+void test_group13c_backward_epoch()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  m.epochMs -= 100u;
+  m.receivedUs += 100000u;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  TEST_ASSERT_FALSE(estimator.initialized());
+}
+
+void test_group13c_short_interval()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  group13cAdvance(m, 19u);
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+}
+
+void test_group13c_epoch_gap()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  m.epochMs += 500u;
+  m.receivedUs += 100000u;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  TEST_ASSERT_FALSE(estimator.initialized());
+}
+
+void test_group13c_week_rollover()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.epochMs = 604799900u;
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  group13cAdvance(m);
+
+  TEST_ASSERT_EQUAL_UINT32(0u, m.epochMs);
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_EQUAL_UINT32(
+      100u,
+      estimator.intervalMs());
+}
+
+void test_group13c_micros_rollover()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.receivedUs = 0xffff0000u;
+
+  group13cQualify(estimator, m);
+
+  TEST_ASSERT_TRUE(estimator.ready(m.receivedUs));
+
+  TEST_ASSERT_FALSE(
+      estimator.ready(m.receivedUs + 500000u));
+}
+
+void test_group13c_timeout_boundary()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  group13cQualify(estimator, m);
+
+  TEST_ASSERT_TRUE(
+      estimator.ready(m.receivedUs + 499999u));
+
+  TEST_ASSERT_FALSE(
+      estimator.ready(m.receivedUs + 500000u));
+
+  estimator.expire(m.receivedUs + 500000u);
+
+  TEST_ASSERT_FALSE(estimator.initialized());
+
+  TEST_ASSERT_EQUAL_UINT32(
+      1u,
+      estimator.timeouts());
+
+  estimator.expire(m.receivedUs + 600000u);
+
+  TEST_ASSERT_EQUAL_UINT32(
+      1u,
+      estimator.timeouts());
+}
+
+void test_group13c_innovation_rejection()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  group13cQualify(estimator, m);
+
+  group13cAdvance(m);
+
+  m.latitude = 1000;
+
+  TEST_ASSERT_FALSE(estimator.update(m));
+
+  TEST_ASSERT_FALSE(estimator.initialized());
+
+  TEST_ASSERT_EQUAL_UINT32(
+      1u,
+      estimator.innovationRejects());
+
+  TEST_ASSERT_EQUAL_INT(
+      static_cast<int>(
+          Espfc::Utils::HorizontalStatus::INNOVATION_REJECTED),
+      static_cast<int>(estimator.status()));
+}
+
+void test_group13c_radius_limit()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  Espfc::Utils::HorizontalVector result;
+
+  TEST_ASSERT_FALSE(
+      estimator.project(200000, 0, result));
+
+  TEST_ASSERT_TRUE(
+      estimator.project(100000, 0, result));
+}
+
+void test_group13c_new_frame_after_loss()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  group13cQualify(estimator, m);
+
+  const uint32_t previousFrame =
+      estimator.frameId();
+
+  estimator.invalidate();
+
+  TEST_ASSERT_FALSE(estimator.ready(m.receivedUs));
+
+  m.latitude += 10000;
+
+  group13cAdvance(m);
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_TRUE(
+      estimator.frameId() != previousFrame);
+
+  TEST_ASSERT_FALSE(estimator.ready(m.receivedUs));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      estimator.position().north);
+}
+
+void test_group13c_reset_preserves_frame_identity()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  group13cQualify(estimator, m);
+
+  const uint32_t previousFrame =
+      estimator.frameId();
+
+  estimator.reset();
+
+  TEST_ASSERT_FALSE(estimator.initialized());
+
+  TEST_ASSERT_EQUAL_UINT32(
+      0u,
+      estimator.innovationRejects());
+
+  group13cAdvance(m);
+
+  TEST_ASSERT_TRUE(estimator.update(m));
+
+  TEST_ASSERT_TRUE(
+      estimator.frameId() != previousFrame);
+}
+
+void test_group13c_gps_integration()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  auto& gps = f.model.state.gps;
+
+  TEST_ASSERT_TRUE(
+      f.model.gpsNavigationReady(gps.lastMsgTs));
+
+  TEST_ASSERT_FALSE(
+      f.model.horizontalEstimateReady(gps.lastMsgTs));
+
+  group13bFeed(f, pvt);
+
+  pvt.iTow += 100u;
+
+  group13bFeed(f, pvt);
+
+  TEST_ASSERT_TRUE(
+      f.model.horizontalEstimateReady(gps.lastMsgTs));
+
+  TEST_ASSERT_EQUAL_UINT8(
+      3u,
+      gps.navigation.horizontal.acceptedSamples());
+}
+
+void test_group13c_gps_quality_loss()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  group13bFeed(f, pvt);
+
+  pvt.iTow += 100u;
+
+  group13bFeed(f, pvt);
+
+  auto& gps = f.model.state.gps;
+
+  TEST_ASSERT_TRUE(
+      f.model.horizontalEstimateReady(gps.lastMsgTs));
+
+  pvt.iTow += 100u;
+
+  pvt.hAcc = 9000u;
+
+  group13bFeed(f, pvt);
+
+  TEST_ASSERT_FALSE(
+      f.model.horizontalEstimateReady(gps.lastMsgTs));
+
+  TEST_ASSERT_FALSE(
+      gps.navigation.horizontal.initialized());
+}
+
+void test_group13c_gps_duplicate_invalidates()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  group13bFeed(f, pvt);
+
+  pvt.iTow += 100u;
+
+  group13bFeed(f, pvt);
+
+  auto& gps = f.model.state.gps;
+
+  TEST_ASSERT_TRUE(
+      f.model.horizontalEstimateReady(gps.lastMsgTs));
+
+  group13bFeed(f, pvt);
+
+  TEST_ASSERT_FALSE(
+      f.model.horizontalEstimateReady(gps.lastMsgTs));
+
+  TEST_ASSERT_FALSE(
+      gps.navigation.horizontal.initialized());
+}
+
+void test_group13c_read_estimate()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  pvt.velN = 1000;
+  pvt.velE = -500;
+  pvt.gSpeed = 1118;
+
+  group13bQualify(f, pvt);
+
+  group13bFeed(f, pvt);
+
+  pvt.iTow += 100u;
+
+  group13bFeed(f, pvt);
+
+  auto& gps = f.model.state.gps;
+
+  Espfc::Utils::HorizontalVector position;
+  Espfc::Utils::HorizontalVector velocity;
+
+  uint32_t frameId = 0;
+
+  TEST_ASSERT_TRUE(
+      f.model.readHorizontalEstimate(
+          gps.lastMsgTs,
+          position,
+          velocity,
+          frameId));
+
+  TEST_ASSERT_TRUE(frameId != 0u);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      1.0f,
+      velocity.north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      -0.5f,
+      velocity.east);
+}
+
+void test_group13c_read_invalid_clears_output()
+{
+  GpsSensorFixture f;
+
+  Espfc::Utils::HorizontalVector position{
+      10.0f,
+      20.0f
+  };
+
+  Espfc::Utils::HorizontalVector velocity{
+      5.0f,
+      -3.0f
+  };
+
+  uint32_t frameId = 100u;
+
+  TEST_ASSERT_FALSE(
+      f.model.readHorizontalEstimate(
+          0u,
+          position,
+          velocity,
+          frameId));
+
+  TEST_ASSERT_EQUAL_UINT32(0u, frameId);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      position.north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      position.east);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      velocity.north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      0.0f,
+      velocity.east);
+}
+
+void test_group13c_home_independence()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  group13bFeed(f, pvt);
+
+  pvt.iTow += 100u;
+
+  group13bFeed(f, pvt);
+
+  auto& gps = f.model.state.gps;
+
+  const uint32_t frameId =
+      gps.navigation.horizontal.frameId();
+
+  const int32_t originLatitude =
+      gps.navigation.horizontal.originLatitude();
+
+  const int32_t originLongitude =
+      gps.navigation.horizontal.originLongitude();
+
+  TEST_ASSERT_TRUE(f.model.setGpsHome());
+
+  TEST_ASSERT_EQUAL_UINT32(
+      frameId,
+      gps.navigation.horizontal.frameId());
+
+  TEST_ASSERT_EQUAL_INT32(
+      originLatitude,
+      gps.navigation.horizontal.originLatitude());
+
+  TEST_ASSERT_EQUAL_INT32(
+      originLongitude,
+      gps.navigation.horizontal.originLongitude());
+}
+
+void test_group13c_feature_disabled()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  group13bFeed(f, pvt);
+
+  pvt.iTow += 100u;
+
+  group13bFeed(f, pvt);
+
+  auto& gps = f.model.state.gps;
+
+  TEST_ASSERT_TRUE(
+      f.model.horizontalEstimateReady(gps.lastMsgTs));
+
+  f.model.config.featureMask &=
+      ~Espfc::FEATURE_GPS;
+
+  TEST_ASSERT_FALSE(
+      f.model.horizontalEstimateReady(gps.lastMsgTs));
+
+  f.sensor.update();
+
+  TEST_ASSERT_FALSE(
+      gps.navigation.horizontal.initialized());
+}
+
+void test_group13c_five_hz_operation()
+{
+  Espfc::Utils::HorizontalEstimator estimator;
+
+  auto m = group13cMeasurement();
+
+  m.velocityNorth = 1000;
+
+  for (int i = 0; i <= 5; ++i)
+  {
+    m.latitude = i * 18;
+
+    TEST_ASSERT_TRUE(estimator.update(m));
+
+    if (i < 5)
+    {
+      group13cAdvance(m, 200u);
+    }
+  }
+
+  TEST_ASSERT_TRUE(estimator.ready(m.receivedUs));
+
+  TEST_ASSERT_EQUAL_UINT32(
+      200u,
+      estimator.intervalMs());
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.04f,
+      1.0f,
+      estimator.position().north);
+}
 int main()
 {
   UNITY_BEGIN();
@@ -1773,6 +2748,44 @@ int main()
   RUN_TEST(test_group13b_forward_epoch_jump);
   RUN_TEST(test_group13b_jump_recovery);
   RUN_TEST(test_group13b_counter_saturation);
+  RUN_TEST(test_group13c_initial_state);
+  RUN_TEST(test_group13c_origin_initialization);
+  RUN_TEST(test_group13c_qualification);
+  RUN_TEST(test_group13c_north_projection);
+  RUN_TEST(test_group13c_east_projection);
+  RUN_TEST(test_group13c_south_west_projection);
+  RUN_TEST(test_group13c_latitude_scaling);
+  RUN_TEST(test_group13c_date_line_east);
+  RUN_TEST(test_group13c_date_line_west);
+  RUN_TEST(test_group13c_velocity_units);
+  RUN_TEST(test_group13c_velocity_filter);
+  RUN_TEST(test_group13c_stationary_position);
+  RUN_TEST(test_group13c_constant_north_velocity);
+  RUN_TEST(test_group13c_position_correction);
+  RUN_TEST(test_group13c_invalid_latitude);
+  RUN_TEST(test_group13c_invalid_longitude);
+  RUN_TEST(test_group13c_polar_limit);
+  RUN_TEST(test_group13c_excessive_velocity);
+  RUN_TEST(test_group13c_diagonal_velocity_limit);
+  RUN_TEST(test_group13c_duplicate_epoch);
+  RUN_TEST(test_group13c_backward_epoch);
+  RUN_TEST(test_group13c_short_interval);
+  RUN_TEST(test_group13c_epoch_gap);
+  RUN_TEST(test_group13c_week_rollover);
+  RUN_TEST(test_group13c_micros_rollover);
+  RUN_TEST(test_group13c_timeout_boundary);
+  RUN_TEST(test_group13c_innovation_rejection);
+  RUN_TEST(test_group13c_radius_limit);
+  RUN_TEST(test_group13c_new_frame_after_loss);
+  RUN_TEST(test_group13c_reset_preserves_frame_identity);
+  RUN_TEST(test_group13c_gps_integration);
+  RUN_TEST(test_group13c_gps_quality_loss);
+  RUN_TEST(test_group13c_gps_duplicate_invalidates);
+  RUN_TEST(test_group13c_read_estimate);
+  RUN_TEST(test_group13c_read_invalid_clears_output);
+  RUN_TEST(test_group13c_home_independence);
+  RUN_TEST(test_group13c_feature_disabled);
+  RUN_TEST(test_group13c_five_hz_operation);
   RUN_TEST(test_gps_sensor_nav_pvt_short_payload_is_ignored);
   RUN_TEST(test_gps_sensor_mon_ver_detects_hardware);
   RUN_TEST(test_gps_sensor_mon_ver_short_payload_is_ignored);

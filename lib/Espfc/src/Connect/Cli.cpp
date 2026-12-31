@@ -2083,6 +2083,122 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
 
   s.print("  Navigation timeouts: ");
   s.println(nav.staleCount);
+  const auto& horizontal =
+      gps.navigation.horizontal;
+
+  s.print("  Horizontal estimator: ");
+
+  if (!_model.isFeatureActive(FEATURE_GPS))
+  {
+    s.println("DISABLED");
+  }
+  else if (!_model.gpsNavigationReady(now))
+  {
+    s.println("GPS UNAVAILABLE");
+  }
+  else if (_model.horizontalEstimateReady(now))
+  {
+    s.println("READY");
+  }
+  else
+  {
+    switch (horizontal.status())
+    {
+      case Utils::HorizontalStatus::UNAVAILABLE:
+        s.println("UNAVAILABLE");
+        break;
+
+      case Utils::HorizontalStatus::INITIALIZING:
+        s.println("INITIALIZING");
+        break;
+
+      case Utils::HorizontalStatus::STALE:
+        s.println("STALE");
+        break;
+
+      case Utils::HorizontalStatus::INVALID_COORDINATES:
+        s.println("INVALID COORDINATES");
+        break;
+
+      case Utils::HorizontalStatus::INVALID_VELOCITY:
+        s.println("INVALID VELOCITY");
+        break;
+
+      case Utils::HorizontalStatus::INVALID_INTERVAL:
+        s.println("INVALID INTERVAL");
+        break;
+
+      case Utils::HorizontalStatus::OUTSIDE_LOCAL_FRAME:
+        s.println("OUTSIDE LOCAL FRAME");
+        break;
+
+      case Utils::HorizontalStatus::INNOVATION_REJECTED:
+        s.println("INNOVATION REJECTED");
+        break;
+
+      case Utils::HorizontalStatus::NUMERIC_ERROR:
+        s.println("NUMERIC ERROR");
+        break;
+
+      case Utils::HorizontalStatus::READY:
+        s.println("STALE");
+        break;
+
+      default:
+        s.println("UNKNOWN");
+        break;
+    }
+  }
+
+  s.print("  Horizontal samples: ");
+  s.print(horizontal.acceptedSamples());
+  s.print("/");
+  s.println(Utils::HorizontalEstimator::REQUIRED_SAMPLES);
+
+  s.print("  Horizontal frame ID: ");
+  s.println(horizontal.frameId());
+
+  s.print("  Horizontal innovation rejects: ");
+  s.println(horizontal.innovationRejects());
+
+  s.print("  Horizontal timeouts: ");
+  s.println(horizontal.timeouts());
+
+  if (_model.horizontalEstimateReady(now))
+  {
+    const auto& position =
+        horizontal.position();
+
+    const auto& velocity =
+        horizontal.velocity();
+
+    s.print("  North position (m): ");
+    s.println(position.north, 3);
+
+    s.print("  East position (m): ");
+    s.println(position.east, 3);
+
+    s.print("  North velocity (m/s): ");
+    s.println(velocity.north, 3);
+
+    s.print("  East velocity (m/s): ");
+    s.println(velocity.east, 3);
+
+    s.print("  Horizontal innovation (m): ");
+    s.println(horizontal.innovationM(), 3);
+
+    s.print("  Horizontal interval (ms): ");
+    s.println(horizontal.intervalMs());
+
+    s.print("  Horizontal age (ms): ");
+    s.println(
+        uint32_t(now - horizontal.lastUpdateUs()) /
+        1000u);
+  }
+  else
+  {
+    s.println("  Horizontal estimate: N/A");
+  }
 
   s.print("  Sample age: ");
 

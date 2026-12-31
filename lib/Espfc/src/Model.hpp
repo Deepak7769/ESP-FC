@@ -136,6 +136,36 @@ public:
     return !isFeatureActive(FEATURE_GPS) ||
            gpsNavigationReady(now);
   }
+  bool horizontalEstimateReady(uint32_t now) const
+  {
+    return gpsNavigationReady(now) &&
+           state.gps.navigation.horizontal.ready(now);
+  }
+
+  bool readHorizontalEstimate(
+      uint32_t now,
+      Utils::HorizontalVector& position,
+      Utils::HorizontalVector& velocity,
+      uint32_t& frameId) const
+  {
+    position = Utils::HorizontalVector{};
+    velocity = Utils::HorizontalVector{};
+    frameId = 0;
+
+    if (!horizontalEstimateReady(now))
+    {
+      return false;
+    }
+
+    const auto& estimator =
+        state.gps.navigation.horizontal;
+
+    position = estimator.position();
+    velocity = estimator.velocity();
+    frameId = estimator.frameId();
+
+    return true;
+  }
 
   bool accelActive() const
   {

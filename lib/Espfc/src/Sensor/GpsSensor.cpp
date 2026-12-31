@@ -124,6 +124,9 @@ void evaluateGpsNavigation(
     {
       nav.goodSamples = 0;
       nav.referenceValid = false;
+
+      nav.horizontal.invalidate(
+          Utils::HorizontalStatus::STALE);
     }
     else
     {
@@ -173,6 +176,46 @@ void evaluateGpsNavigation(
           : GpsNavigationStatus::RECOVERING;
 }
 
+void updateHorizontalEstimate(
+    GpsState& gps,
+    uint8_t minimumSatellites,
+    uint32_t now)
+{
+  auto& estimator =
+      gps.navigation.horizontal;
+
+  if (!gps.navigationValid(
+          now,
+          minimumSatellites))
+  {
+    if (estimator.initialized())
+    {
+      estimator.invalidate();
+    }
+
+    return;
+  }
+
+  Utils::HorizontalMeasurement measurement;
+
+  measurement.latitude =
+      gps.location.raw.lat;
+
+  measurement.longitude =
+      gps.location.raw.lon;
+
+  measurement.velocityNorth =
+      gps.velocity.raw.north;
+
+  measurement.velocityEast =
+      gps.velocity.raw.east;
+
+  measurement.epochMs = gps.time;
+
+  measurement.receivedUs = now;
+
+  estimator.update(measurement);
+}
 } // namespace
 
 static constexpr std::array<int, 6> BAUDS{
@@ -997,6 +1040,11 @@ void GpsSensor::handleNavPvt() const
   gps.diagnosticExpired = false;
 
   evaluateGpsNavigation(
+      gps,
+      _model.config.gps.minSats,
+      now);
+
+  updateHorizontalEstimate(
       gps,
       _model.config.gps.minSats,
       now);
