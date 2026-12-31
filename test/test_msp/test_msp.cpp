@@ -794,9 +794,155 @@ void test_group13_msp_home_reporting()
 
   ArduinoFakeReset();
 }
+void test_group14_msp_position_id()
+{
+  TEST_ASSERT_EQUAL_UINT8(
+      240u,
+      modeToMspId(MODE_POSITION_HOLD));
+
+  TEST_ASSERT_EQUAL_UINT8(
+      11u,
+      modeToMspId(MODE_HEADING_HOLD));
+
+  uint8_t internal = 0;
+
+  TEST_ASSERT_TRUE(
+      modeFromMspId(240u, internal));
+
+  TEST_ASSERT_EQUAL_UINT8(
+      MODE_POSITION_HOLD,
+      internal);
+
+  TEST_ASSERT_FALSE(
+      modeFromMspId(12u, internal));
+}
+
+void test_group14_msp_position_range()
+{
+  Model model;
+
+  const int result = processMsp(
+      model,
+      MSP_SET_MODE_RANGE,
+      {4, 240, 3, 32, 48, 0, 0});
+
+  TEST_ASSERT_EQUAL_INT(1, result);
+
+  const auto& condition =
+      model.config.conditions[4];
+
+  TEST_ASSERT_EQUAL_UINT8(
+      MODE_POSITION_HOLD,
+      condition.id);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      AXIS_AUX_4,
+      condition.ch);
+
+  TEST_ASSERT_EQUAL_INT(1700, condition.min);
+
+  TEST_ASSERT_EQUAL_INT(2100, condition.max);
+}
+
+void test_group14_msp_invalid_position_range()
+{
+  Model model;
+
+  const auto previous =
+      model.config.conditions[4];
+
+  TEST_ASSERT_EQUAL_INT(
+      -1,
+      processMsp(
+          model,
+          MSP_SET_MODE_RANGE,
+          {4, 240, 3, 40, 20}));
+
+  TEST_ASSERT_EQUAL_UINT8(
+      previous.id,
+      model.config.conditions[4].id);
+
+  TEST_ASSERT_EQUAL_INT(
+      previous.min,
+      model.config.conditions[4].min);
+}
+
+void test_group14_msp_invalid_aux()
+{
+  Model model;
+
+  TEST_ASSERT_EQUAL_INT(
+      -1,
+      processMsp(
+          model,
+          MSP_SET_MODE_RANGE,
+          {4, 240, 255, 32, 48}));
+}
+
+void test_group14_msp_invalid_link()
+{
+  Model model;
+
+  TEST_ASSERT_EQUAL_INT(
+      -1,
+      processMsp(
+          model,
+          MSP_SET_MODE_RANGE,
+          {4, 240, 3, 32, 48, 0, 1}));
+}
+
+void test_group14_msp_armed_lock()
+{
+  Model model;
+
+  model.updateModes(1u << MODE_ARMED);
+
+  TEST_ASSERT_EQUAL_INT(
+      -1,
+      processMsp(
+          model,
+          MSP_SET_MODE_RANGE,
+          {4, 240, 3, 32, 48}));
+}
+
+void test_group14_msp_box_ids()
+{
+  Model model;
+
+  MockSerialStream serial;
+
+  MspProcessor processor(model);
+
+  MspMessage message;
+  MspResponse response;
+
+  message.cmd = MSP_BOXIDS;
+
+  processor.processCommand(
+      message,
+      response,
+      serial);
+
+  TEST_ASSERT_EQUAL_INT(13, response.len);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      MODE_HEADING_HOLD,
+      response.data[11]);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      MSP_POSITION_HOLD_ID,
+      response.data[12]);
+}
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_group14_msp_position_id);
+  RUN_TEST(test_group14_msp_position_range);
+  RUN_TEST(test_group14_msp_invalid_position_range);
+  RUN_TEST(test_group14_msp_invalid_aux);
+  RUN_TEST(test_group14_msp_invalid_link);
+  RUN_TEST(test_group14_msp_armed_lock);
+  RUN_TEST(test_group14_msp_box_ids);
   RUN_TEST(test_msp_angle_limits_and_locks);
   RUN_TEST(test_group13_msp_gps_fix_indicator);
   RUN_TEST(test_group13_msp_home_reporting);

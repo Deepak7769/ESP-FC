@@ -11,6 +11,7 @@ Controller::Controller(Model& model): _model(model), _rates{} {}
 
 int Controller::begin()
 {
+  _model.resetPositionHold();
   _lastAngle = false;
   _lastHorizon = false;
   _lastBeginner = false;
@@ -25,6 +26,7 @@ int Controller::begin()
 
 int Controller::reload(ModelChangeEvent event)
 {
+  _model.resetPositionHold();
   if ((event == MODEL_CHANGE_PID ||
        event == MODEL_CHANGE_FILTER) &&
       _model.isModeActive(MODE_ALTHOLD))
@@ -103,6 +105,19 @@ int FAST_CODE_ATTR Controller::update()
     altitudeState.blend = 0.f;
   }
 
+  if (!_model.isModeActive(MODE_ARMED) ||
+      !_model.isModeActive(MODE_ANGLE) ||
+      !_model.isModeActive(MODE_ALTHOLD) ||
+      _model.isModeActive(MODE_FAILSAFE) ||
+      _model.state.input.rxLoss ||
+      _model.state.input.rxFailSafe)
+  {
+    if (_model.isModeActive(MODE_POSITION_HOLD) ||
+        _model.positionRoute.released())
+    {
+      _model.resetPositionHold();
+    }
+  }
   uint32_t startTime = 0;
   if (_model.config.debug.mode == DEBUG_PIDLOOP)
   {
@@ -322,10 +337,63 @@ void FAST_CODE_ATTR Controller::outerLoop()
           : 0.f;
 
   const float limit = Utils::toRad(rateLimit);
+  PositionAngles positionAngles;
+
+  const bool positionWasActive =
+      _model.isModeActive(MODE_POSITION_HOLD);
+
+  bool positionActive = false;
+
+  if (Control::POSITION_AXES.valid() &&
+      armed &&
+      angle &&
+      !horizon &&
+      !beginner &&
+      !sport &&
+      _model.isModeActive(MODE_ALTHOLD) &&
+      _blend >= 1.0f)
+  {
+    positionActive = _model.updatePositionHold(
+        micros(),
+        Utils::toRad(angleLimit),
+        positionAngles);
+  }
+  else if (positionWasActive ||
+           _model.positionRoute.released())
+  {
+    _model.resetPositionHold();
+  }
+
+  if (positionWasActive != positionActive)
+  {
+    for (size_t axis = 0;
+         axis < AXIS_COUNT_RP;
+         ++axis)
+    {
+      auto& pid = state.outerPid[axis];
+
+      pid.resetIterm();
+      pid.resetHistory();
+
+      pid.ptermFilter.reset();
+      pid.itermRelaxFilter.reset();
+    }
+  }
 
   for (size_t i = 0; i < AXIS_COUNT_RP; ++i)
   {
-    const float target = stick[i] * angleScale;
+    const float manualTarget =
+        stick[i] * angleScale;
+
+    float target = manualTarget;
+
+    if (positionActive && positionAngles.valid)
+    {
+      target =
+          i == AXIS_ROLL
+              ? positionAngles.roll
+              : positionAngles.pitch;
+    }
 
     state.setpoint.angle.set(i, target);
 
@@ -534,6 +602,7 @@ void FAST_CODE_ATTR Controller::innerLoop()
       altitude.blend = 0.f;
 
       _model.clearMode(MODE_ALTHOLD);
+      _model.resetPositionHold();
 
       output.ch[AXIS_THRUST] =
         _model.state.input.ch[AXIS_THRUST];

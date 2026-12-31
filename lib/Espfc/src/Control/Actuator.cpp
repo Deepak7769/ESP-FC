@@ -169,6 +169,9 @@ void Actuator::updateModeMask()
   }
 
   _model.updateSwitchActive(newMask);
+  // Position Hold activation belongs to the
+  // qualified horizontal control route.
+  newMask &= ~(1u << MODE_POSITION_HOLD);
 
   const bool altitudeRequested =
     _model.isSwitchActive(MODE_ALTHOLD);
@@ -509,6 +512,56 @@ void Actuator::updateModeMask()
     mode.headingTarget = 0.f;
   }
 
+  const uint32_t positionMask =
+      1u << MODE_POSITION_HOLD;
+
+  const uint32_t positionPrerequisites =
+      (1u << MODE_ARMED) |
+      (1u << MODE_ANGLE) |
+      (1u << MODE_ALTHOLD);
+
+  const uint32_t positionConflicts =
+      (1u << MODE_FAILSAFE) |
+      (1u << MODE_HORIZON) |
+      (1u << MODE_BEGINNER) |
+      (1u << MODE_SPORT);
+
+  const bool positionAllowed =
+      (newMask & positionPrerequisites) ==
+          positionPrerequisites &&
+      !(newMask & positionConflicts);
+
+  if (!positionAllowed)
+  {
+    _model.resetPositionHold();
+
+    newMask &= ~positionMask;
+  }
+  else if (_model.isModeActive(MODE_POSITION_HOLD))
+  {
+    const uint32_t now = micros();
+
+    bool positionRequested = false;
+
+    const bool switchValid =
+        _model.positionSwitch(positionRequested);
+
+    if (switchValid &&
+        positionRequested &&
+        _model.positionRoute.active(now) &&
+        _model.horizontalEstimateReady(now) &&
+        _model.headingReady(now) &&
+        _model.altitudeReady(now))
+    {
+      newMask |= positionMask;
+    }
+    else
+    {
+      _model.resetPositionHold();
+
+      newMask &= ~positionMask;
+    }
+  }
   _model.updateModes(newMask);
 }
 
@@ -550,6 +603,8 @@ bool Actuator::canActivateMode(FlightMode mode)
              Utils::AltitudeCommand::centered(
                _model.state.input.ch[AXIS_THRUST]) &&
              _model.altitudeReady(micros());
+    case MODE_POSITION_HOLD:
+      return false;
     default:
       return true;
   }

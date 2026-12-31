@@ -904,7 +904,7 @@ void test_cli_group13_gps_diagnostics()
       result.find("Dist: 10.00 m") != std::string::npos);
 
   TEST_ASSERT_TRUE(
-      result.find("Position Hold: NOT IMPLEMENTED") !=
+      result.find("Position Hold: AXES UNVERIFIED") !=
       std::string::npos);
 }
 void test_cli_group13b_navigation_status()
@@ -1169,12 +1169,114 @@ void test_cli_group13c_horizontal_ready()
           std::string::npos);
 
   TEST_ASSERT_TRUE(
-      result.find("Position Hold: NOT IMPLEMENTED") !=
+      result.find("Position Hold: AXES UNVERIFIED") !=
           std::string::npos);
+}
+void test_group14_cli_position_diagnostics()
+{
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(3000000UL);
+
+  Model model;
+
+  Cli cli{model};
+
+  CliCmd cmd;
+
+  cli.process('#', cmd, printer);
+
+  stream.flush();
+
+  for (char c : std::string("gps\n"))
+  {
+    cli.process(c, cmd, printer);
+  }
+
+  const auto result = stream.str();
+
+  TEST_ASSERT_TRUE(
+      result.find("Position Hold: AXES UNVERIFIED") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Position target: N/A") !=
+          std::string::npos);
+
+  TEST_ASSERT_TRUE(
+      result.find("Position switch: UNAVAILABLE") !=
+          std::string::npos);
+}
+
+void test_group14_cli_position_condition()
+{
+  Model model;
+
+  Cli cli{model};
+
+  CliCmd cmd;
+
+  cli.process('#', cmd, printer);
+
+  stream.flush();
+
+  for (char c :
+       std::string("set mode_4 12 7 1700 2100 0 0\n"))
+  {
+    cli.process(c, cmd, printer);
+  }
+
+  TEST_ASSERT_EQUAL_UINT8(
+      Espfc::MODE_POSITION_HOLD,
+      model.config.conditions[4].id);
+
+  TEST_ASSERT_EQUAL_INT(
+      1700,
+      model.config.conditions[4].min);
+
+  TEST_ASSERT_EQUAL_INT(
+      2100,
+      model.config.conditions[4].max);
+}
+
+void test_group14_cli_invalid_position_condition()
+{
+  Model model;
+
+  Cli cli{model};
+
+  CliCmd cmd;
+
+  cli.process('#', cmd, printer);
+
+  const auto previous =
+      model.config.conditions[4];
+
+  stream.flush();
+
+  for (char c :
+       std::string("set mode_4 12 7 1900 1500 0 0\n"))
+  {
+    cli.process(c, cmd, printer);
+  }
+
+  TEST_ASSERT_EQUAL_UINT8(
+      previous.id,
+      model.config.conditions[4].id);
+
+  TEST_ASSERT_EQUAL_INT(
+      previous.min,
+      model.config.conditions[4].min);
+
+  TEST_ASSERT_EQUAL_INT(
+      previous.max,
+      model.config.conditions[4].max);
 }
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_group14_cli_position_diagnostics);
+  RUN_TEST(test_group14_cli_position_condition);
+  RUN_TEST(test_group14_cli_invalid_position_condition);
   RUN_TEST(test_cli_group13c_horizontal_unavailable);
   RUN_TEST(test_cli_group13c_horizontal_ready);
   RUN_TEST(test_cli_group12_resources);

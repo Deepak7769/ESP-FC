@@ -2289,9 +2289,251 @@ void test_group12_battery_diagnostic_timer_wrap()
   TEST_ASSERT_FALSE(battery.diagnosticReady(401u));
 }
 
+static void group14PrepareSwitch(Model& model)
+{
+  for (size_t i = 0; i < ACTUATOR_CONDITIONS; ++i)
+  {
+    model.config.conditions[i] =
+        ActuatorCondition{};
+  }
+
+  for (size_t i = 0; i < SCALER_COUNT; ++i)
+  {
+    model.config.scaler[i].dimension = 0;
+  }
+
+  auto& condition = model.config.conditions[4];
+
+  condition.id = MODE_POSITION_HOLD;
+  condition.ch = AXIS_AUX_4;
+
+  condition.min = 1700;
+  condition.max = 2100;
+
+  condition.logicMode = 0;
+  condition.linkId = 0;
+
+  model.state.input.channelCount = 8;
+
+  model.config.input.channel[AXIS_AUX_4].map =
+      AXIS_AUX_4;
+
+  model.config.input.channel[AXIS_AUX_4].min =
+      1000;
+
+  model.config.input.channel[AXIS_AUX_4].max =
+      2000;
+
+  model.state.input.raw[AXIS_AUX_4] = 1000;
+}
+
+void test_group14_mode_numbering()
+{
+  TEST_ASSERT_EQUAL(0, MODE_ARMED);
+  TEST_ASSERT_EQUAL(2, MODE_ANGLE);
+  TEST_ASSERT_EQUAL(3, MODE_ALTHOLD);
+  TEST_ASSERT_EQUAL(11, MODE_HEADING_HOLD);
+  TEST_ASSERT_EQUAL(12, MODE_POSITION_HOLD);
+  TEST_ASSERT_EQUAL(13, MODE_COUNT);
+}
+
+void test_group14_switch_unconfigured()
+{
+  Model model;
+
+  bool requested = true;
+
+  TEST_ASSERT_FALSE(
+      model.positionSwitch(requested));
+
+  TEST_ASSERT_FALSE(requested);
+}
+
+void test_group14_switch_valid()
+{
+  Model model;
+
+  group14PrepareSwitch(model);
+
+  bool requested = true;
+
+  TEST_ASSERT_TRUE(
+      model.positionSwitch(requested));
+
+  TEST_ASSERT_FALSE(requested);
+
+  model.state.input.raw[AXIS_AUX_4] = 1900;
+
+  TEST_ASSERT_TRUE(
+      model.positionSwitch(requested));
+
+  TEST_ASSERT_TRUE(requested);
+}
+
+void test_group14_switch_invalid_raw()
+{
+  Model model;
+
+  group14PrepareSwitch(model);
+
+  model.state.input.raw[AXIS_AUX_4] = 3000;
+
+  bool requested = true;
+
+  TEST_ASSERT_FALSE(
+      model.positionSwitch(requested));
+
+  TEST_ASSERT_FALSE(requested);
+}
+
+void test_group14_switch_missing_channel()
+{
+  Model model;
+
+  group14PrepareSwitch(model);
+
+  model.state.input.channelCount = 6;
+
+  bool requested = true;
+
+  TEST_ASSERT_FALSE(
+      model.positionSwitch(requested));
+}
+
+void test_group14_switch_duplicate()
+{
+  Model model;
+
+  group14PrepareSwitch(model);
+
+  model.config.conditions[5] =
+      model.config.conditions[4];
+
+  bool requested = true;
+
+  TEST_ASSERT_FALSE(
+      model.positionSwitch(requested));
+}
+
+void test_group14_switch_shared_channel()
+{
+  Model model;
+
+  group14PrepareSwitch(model);
+
+  model.config.conditions[5] =
+      model.config.conditions[4];
+
+  model.config.conditions[5].id = MODE_ARMED;
+
+  bool requested = true;
+
+  TEST_ASSERT_FALSE(
+      model.positionSwitch(requested));
+}
+
+void test_group14_switch_invalid_calibration()
+{
+  Model model;
+
+  group14PrepareSwitch(model);
+
+  model.config.input.channel[AXIS_AUX_4].max =
+      1000;
+
+  bool requested = true;
+
+  TEST_ASSERT_FALSE(
+      model.positionSwitch(requested));
+}
+
+void test_group14_switch_invalid_mapping()
+{
+  Model model;
+
+  group14PrepareSwitch(model);
+
+  model.config.input.channel[AXIS_AUX_4].map =
+      12;
+
+  bool requested = true;
+
+  TEST_ASSERT_FALSE(
+      model.positionSwitch(requested));
+}
+
+void test_group14_position_disarm()
+{
+  Model model;
+
+  model.updateModes(
+      (1u << MODE_ARMED) |
+      (1u << MODE_ANGLE) |
+      (1u << MODE_ALTHOLD) |
+      (1u << MODE_POSITION_HOLD));
+
+  model.disarm(DISARM_REASON_SWITCH);
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_ARMED));
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_POSITION_HOLD));
+
+  TEST_ASSERT_FALSE(
+      model.positionRoute.released());
+}
+
+void test_group14_generic_activation_blocked()
+{
+  Model model;
+
+  Control::Actuator actuator(model);
+
+  TEST_ASSERT_FALSE(
+      actuator.canActivateMode(
+          MODE_POSITION_HOLD));
+}
+
+void test_group14_position_reset_preserves_angle()
+{
+  Model model;
+
+  model.updateModes(
+      (1u << MODE_ARMED) |
+      (1u << MODE_ANGLE) |
+      (1u << MODE_ALTHOLD) |
+      (1u << MODE_POSITION_HOLD));
+
+  model.resetPositionHold();
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_POSITION_HOLD));
+
+  TEST_ASSERT_TRUE(
+      model.isModeActive(MODE_ANGLE));
+
+  TEST_ASSERT_TRUE(
+      model.isModeActive(MODE_ALTHOLD));
+
+  TEST_ASSERT_TRUE(
+      model.isModeActive(MODE_ARMED));
+}
 int main(int argc, char** argv)
 {
   UNITY_BEGIN();
+  RUN_TEST(test_group14_mode_numbering);
+  RUN_TEST(test_group14_switch_unconfigured);
+  RUN_TEST(test_group14_switch_valid);
+  RUN_TEST(test_group14_switch_invalid_raw);
+  RUN_TEST(test_group14_switch_missing_channel);
+  RUN_TEST(test_group14_switch_duplicate);
+  RUN_TEST(test_group14_switch_shared_channel);
+  RUN_TEST(test_group14_switch_invalid_calibration);
+  RUN_TEST(test_group14_switch_invalid_mapping);
+  RUN_TEST(test_group14_position_disarm);
+  RUN_TEST(test_group14_generic_activation_blocked);
+  RUN_TEST(test_group14_position_reset_preserves_angle);
   RUN_TEST(test_group12_baro_telemetry_readiness);
   RUN_TEST(test_group12_baro_telemetry_stale_and_invalid);
   RUN_TEST(test_group12_battery_diagnostic_readiness);

@@ -82,8 +82,14 @@ enum FlightMode
   MODE_BEGINNER,
   MODE_SPORT,
   MODE_HEADING_HOLD,
+  MODE_POSITION_HOLD,
   MODE_COUNT,
 };
+
+static_assert(MODE_POSITION_HOLD == 12);
+static_assert(MODE_COUNT <= 32);
+
+constexpr uint8_t MSP_POSITION_HOLD_ID = 240u;
 
 enum ScalerDimension
 {
@@ -504,6 +510,46 @@ struct ActuatorCondition
   uint8_t logicMode = 0;
   uint8_t linkId = 0;
 };
+inline bool validPositionCondition(
+    const ActuatorCondition& condition)
+{
+  return condition.id == MODE_POSITION_HOLD &&
+         condition.ch >= AXIS_AUX_1 &&
+         condition.ch < INPUT_CHANNELS &&
+         condition.min >= 900 &&
+         condition.max <= 2100 &&
+         condition.min < condition.max &&
+         condition.max - condition.min >= 100 &&
+         condition.logicMode == 0 &&
+         condition.linkId == 0;
+}
+
+inline uint8_t modeToMspId(uint8_t id)
+{
+  return id == MODE_POSITION_HOLD
+      ? MSP_POSITION_HOLD_ID
+      : id;
+}
+
+inline bool modeFromMspId(
+    uint8_t wireId,
+    uint8_t& internalId)
+{
+  if (wireId == MSP_POSITION_HOLD_ID)
+  {
+    internalId = MODE_POSITION_HOLD;
+    return true;
+  }
+
+  if (wireId >= MODE_POSITION_HOLD)
+  {
+    return false;
+  }
+
+  internalId = wireId;
+
+  return true;
+}
 
 struct SerialPortConfig
 {

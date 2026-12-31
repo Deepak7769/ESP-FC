@@ -303,14 +303,74 @@ void Cli::Param::write(ScalerConfig& sc, const char** args) const
   if (args[5]) sc.maxScale = toNumber(args[5]).value_or(sc.maxScale);
 }
 
-void Cli::Param::write(ActuatorCondition& ac, const char** args) const
+void Cli::Param::write(
+    ActuatorCondition& ac,
+    const char** args) const
 {
-  if (args[2]) ac.id = toNumber(args[2]).value_or(ac.id);
-  if (args[3]) ac.ch = toNumber(args[3]).value_or(ac.ch);
-  if (args[4]) ac.min = toNumber(args[4]).value_or(ac.min);
-  if (args[5]) ac.max = toNumber(args[5]).value_or(ac.max);
-  if (args[6]) ac.logicMode = toNumber(args[6]).value_or(ac.logicMode);
-  if (args[7]) ac.linkId = toNumber(args[7]).value_or(ac.linkId);
+  const auto id =
+      args[2] ? toNumber(args[2]) :
+                std::optional<int>(ac.id);
+
+  const auto channel =
+      args[3] ? toNumber(args[3]) :
+                std::optional<int>(ac.ch);
+
+  const auto minimum =
+      args[4] ? toNumber(args[4]) :
+                std::optional<int>(ac.min);
+
+  const auto maximum =
+      args[5] ? toNumber(args[5]) :
+                std::optional<int>(ac.max);
+
+  const auto logic =
+      args[6] ? toNumber(args[6]) :
+                std::optional<int>(ac.logicMode);
+
+  const auto link =
+      args[7] ? toNumber(args[7]) :
+                std::optional<int>(ac.linkId);
+
+  if (!id || !channel || !minimum ||
+      !maximum || !logic || !link)
+  {
+    return;
+  }
+
+  if (*id < 0 || *id >= MODE_COUNT ||
+      *channel < AXIS_AUX_1 ||
+      *channel >= static_cast<int>(INPUT_CHANNELS) ||
+      *minimum < 900 ||
+      *maximum > 2100 ||
+      *minimum > *maximum ||
+      *logic < 0 || *logic > 255 ||
+      *link < 0 || *link > 255)
+  {
+    return;
+  }
+
+  ActuatorCondition candidate{};
+
+  candidate.id = static_cast<uint8_t>(*id);
+  candidate.ch = static_cast<uint8_t>(*channel);
+
+  candidate.min = static_cast<int16_t>(*minimum);
+  candidate.max = static_cast<int16_t>(*maximum);
+
+  candidate.logicMode =
+      static_cast<uint8_t>(*logic);
+
+  candidate.linkId =
+      static_cast<uint8_t>(*link);
+
+  if (candidate.id == MODE_POSITION_HOLD &&
+      candidate.min < candidate.max &&
+      !validPositionCondition(candidate))
+  {
+    return;
+  }
+
+  ac = candidate;
 }
 
 void Cli::Param::write(MixerEntry& ac, const char** args) const
@@ -1968,7 +2028,118 @@ void Cli::printGpsStatus(Stream::Printer& s, bool full) const
   else
     s.println("CURRENT 3D FIX");
 
-  s.println("  Position Hold: NOT IMPLEMENTED");
+  s.print("  Position Hold: ");
+
+  if (!Control::POSITION_AXES.valid())
+  {
+    s.println("AXES UNVERIFIED");
+  }
+  else if (_model.isModeActive(MODE_POSITION_HOLD) &&
+           _model.positionRoute.active(now))
+  {
+    s.println("ACTIVE");
+  }
+  else
+  {
+    switch (_model.positionRoute.status())
+    {
+      case Control::PositionRouteStatus::DISABLED:
+        s.println("DISABLED");
+        break;
+
+      case Control::PositionRouteStatus::AXES_UNVERIFIED:
+        s.println("AXES UNVERIFIED");
+        break;
+
+      case Control::PositionRouteStatus::INVALID_SWITCH:
+        s.println("INVALID SWITCH");
+        break;
+
+      case Control::PositionRouteStatus::WAITING_FOR_RELEASE:
+        s.println("WAITING FOR RELEASE");
+        break;
+
+      case Control::PositionRouteStatus::WAITING_FOR_REQUEST:
+        s.println("WAITING FOR REQUEST");
+        break;
+
+      case Control::PositionRouteStatus::PREREQUISITE_LOST:
+        s.println("PREREQUISITE LOST");
+        break;
+
+      case Control::PositionRouteStatus::CONTROLLER_REJECTED:
+        s.println("CONTROLLER REJECTED");
+        break;
+
+      case Control::PositionRouteStatus::INVALID_TRANSFORM:
+        s.println("INVALID TRANSFORM");
+        break;
+
+      case Control::PositionRouteStatus::ACTIVE:
+        s.println("STALE OR INACTIVE");
+        break;
+
+      default:
+        s.println("UNKNOWN");
+        break;
+    }
+  }
+
+  bool positionRequested = false;
+
+  const bool positionSwitchValid =
+      _model.positionSwitch(positionRequested);
+
+  s.print("  Position switch: ");
+
+  if (!positionSwitchValid)
+  {
+    s.println("UNAVAILABLE");
+  }
+  else
+  {
+    s.println(
+        positionRequested ? "ON" : "OFF");
+  }
+
+  Control::PositionHoldOutput positionOutput;
+
+  if (_model.isModeActive(MODE_POSITION_HOLD) &&
+      _model.positionRoute.diagnostics(
+          now,
+          positionOutput))
+  {
+    s.print("  Position target north (m): ");
+    s.println(positionOutput.target.north, 3);
+
+    s.print("  Position target east (m): ");
+    s.println(positionOutput.target.east, 3);
+
+    s.print("  Position error north (m): ");
+    s.println(positionOutput.error.north, 3);
+
+    s.print("  Position error east (m): ");
+    s.println(positionOutput.error.east, 3);
+
+    s.print("  Position frame ID: ");
+    s.println(positionOutput.frameId);
+
+    s.print("  Position integral frozen: ");
+    s.println(
+        positionOutput.integralFrozen
+            ? "YES"
+            : "NO");
+
+    s.print("  Position acceleration limited: ");
+    s.println(
+        positionOutput.accelerationLimited
+            ? "YES"
+            : "NO");
+  }
+  else
+  {
+    s.println("  Position target: N/A");
+  }
   s.print("  Navigation: ");
 
   const auto& nav = gps.navigation;

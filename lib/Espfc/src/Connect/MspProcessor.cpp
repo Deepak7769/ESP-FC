@@ -351,7 +351,7 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       r.writeString(
           "ARM;AIRMODE;ANGLE;ALTHOLD;BEEPER;FAILSAFE;"
           "BLACKBOX;BLACKBOXERASE;HORIZON;BEGINNER;"
-          "SPORT;HEADING HOLD;");
+          "SPORT;HEADING HOLD;POSITION HOLD;");
       break;
 
     case MSP_BOXIDS:
@@ -367,12 +367,15 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       r.writeU8(MODE_BEGINNER);
       r.writeU8(MODE_SPORT);
       r.writeU8(MODE_HEADING_HOLD);
+      r.writeU8(MSP_POSITION_HOLD_ID);
       break;
 
     case MSP_MODE_RANGES:
       for (size_t i = 0; i < ACTUATOR_CONDITIONS; i++)
       {
-        r.writeU8(_model.config.conditions[i].id);
+        r.writeU8(
+            modeToMspId(
+                _model.config.conditions[i].id));
         r.writeU8(_model.config.conditions[i].ch - AXIS_AUX_1);
         r.writeU8((_model.config.conditions[i].min - 900) / 25);
         r.writeU8((_model.config.conditions[i].max - 900) / 25);
@@ -383,7 +386,9 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
       r.writeU8(ACTUATOR_CONDITIONS);
       for (size_t i = 0; i < ACTUATOR_CONDITIONS; i++)
       {
-        r.writeU8(_model.config.conditions[i].id);
+        r.writeU8(
+            modeToMspId(
+                _model.config.conditions[i].id));
         r.writeU8(_model.config.conditions[i].logicMode);
         r.writeU8(_model.config.conditions[i].linkId);
       }
@@ -391,25 +396,69 @@ void MspProcessor::processCommand(MspMessage& m, MspResponse& r, Stream::ReadWri
 
     case MSP_SET_MODE_RANGE: {
       if (!hasPayload(m, r, 5)) break;
-      size_t i = m.readU8();
-      if (i < ACTUATOR_CONDITIONS)
-      {
-        _model.config.conditions[i].id = m.readU8();
-        _model.config.conditions[i].ch = m.readU8() + AXIS_AUX_1;
-        _model.config.conditions[i].min = m.readU8() * 25 + 900;
-        _model.config.conditions[i].max = m.readU8() * 25 + 900;
-        if (m.remain() >= 2)
-        {
-          _model.config.conditions[i].logicMode = m.readU8(); // mode logic
-          _model.config.conditions[i].linkId = m.readU8();    // link to
-        }
-      }
-      else
+
+      const size_t index = m.readU8();
+
+      if (index >= ACTUATOR_CONDITIONS)
       {
         r.result = -1;
+        break;
       }
+
+      const uint8_t wireId = m.readU8();
+      const uint8_t aux = m.readU8();
+      const uint8_t minStep = m.readU8();
+      const uint8_t maxStep = m.readU8();
+
+      uint8_t internalId = 0;
+
+      if (!modeFromMspId(wireId, internalId) ||
+          aux >= INPUT_CHANNELS - AXIS_AUX_1 ||
+          minStep > 48u ||
+          maxStep > 48u ||
+          minStep > maxStep ||
+          (m.remain() != 0 && m.remain() != 2))
+      {
+        r.result = -1;
+        break;
+      }
+
+      ActuatorCondition candidate{};
+
+      candidate.id = internalId;
+
+      candidate.ch =
+          static_cast<uint8_t>(
+              aux + AXIS_AUX_1);
+
+      candidate.min =
+          static_cast<int16_t>(
+              900 + minStep * 25);
+
+      candidate.max =
+          static_cast<int16_t>(
+              900 + maxStep * 25);
+
+      if (m.remain() == 2)
+      {
+        candidate.logicMode = m.readU8();
+        candidate.linkId = m.readU8();
+      }
+
+      if (candidate.id == MODE_POSITION_HOLD &&
+          candidate.min < candidate.max &&
+          !validPositionCondition(candidate))
+      {
+        r.result = -1;
+        break;
+      }
+
+      _model.config.conditions[index] = candidate;
+
+      _model.resetPositionHold();
+
+      break;
     }
-    break;
 
     case MSP_ANALOG:
       r.writeU8(toVbatVoltageLegacy(_model.state.battery.voltage)); // voltage in 0.1V

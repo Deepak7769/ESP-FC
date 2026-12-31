@@ -2,6 +2,7 @@
 
 #include "Event.hpp"
 #include "Control/PositionHold.hpp"
+#include "Control/PositionRoute.hpp"
 #include "ModelConfig.hpp"
 #include "ModelState.hpp"
 #include "Stream/ReadWritable.hpp"
@@ -65,8 +66,15 @@ public:
     state.mode.maskSwitch = mask;
   }
 
+  void resetPositionHold()
+  {
+    positionRoute.reset();
+
+    clearMode(MODE_POSITION_HOLD);
+  }
   void disarm(DisarmReason r)
   {
+    resetPositionHold();
     state.mode.disarmReason = r;
 
     clearMode(MODE_ARMED);
@@ -167,6 +175,116 @@ public:
 
     return true;
   }
+  bool positionSwitch(bool& requested) const
+  {
+    requested = false;
+
+    const auto& input = state.input;
+
+    if (input.channelCount < AXIS_COUNT_RPYT ||
+        input.channelCount > INPUT_CHANNELS)
+    {
+      return false;
+    }
+
+    const ActuatorCondition* selected = nullptr;
+
+    for (size_t i = 0;
+         i < ACTUATOR_CONDITIONS;
+         ++i)
+    {
+      const auto& condition = config.conditions[i];
+
+      if (condition.id != MODE_POSITION_HOLD ||
+          condition.min >= condition.max)
+      {
+        continue;
+      }
+
+      if (selected ||
+          !validPositionCondition(condition))
+      {
+        return false;
+      }
+
+      selected = &condition;
+    }
+
+    if (!selected)
+    {
+      return false;
+    }
+
+    const size_t ch = selected->ch;
+
+    if (ch >= input.channelCount ||
+        ch >= INPUT_CHANNELS)
+    {
+      return false;
+    }
+
+    const auto& channel = config.input.channel[ch];
+
+    if (channel.map < 0 ||
+        static_cast<size_t>(channel.map) >=
+            input.channelCount ||
+        channel.min >= channel.max)
+    {
+      return false;
+    }
+
+    for (size_t i = 0;
+         i < ACTUATOR_CONDITIONS;
+         ++i)
+    {
+      const auto& condition = config.conditions[i];
+
+      if (condition.min >= condition.max ||
+          condition.id == MODE_POSITION_HOLD)
+      {
+        continue;
+      }
+
+      if (condition.ch == ch)
+      {
+        return false;
+      }
+    }
+
+    for (size_t i = 0; i < SCALER_COUNT; ++i)
+    {
+      if (config.scaler[i].dimension &&
+          config.scaler[i].channel ==
+              static_cast<int>(ch))
+      {
+        return false;
+      }
+    }
+
+    const int32_t raw =
+        static_cast<int32_t>(input.raw[ch]) -
+        (static_cast<int32_t>(config.input.midRc) -
+         1500);
+
+    const int32_t value = Utils::mapi(
+        raw,
+        channel.min,
+        channel.max,
+        1000,
+        2000);
+
+    if (value < config.input.minRc ||
+        value > config.input.maxRc)
+    {
+      return false;
+    }
+
+    requested =
+        value > selected->min &&
+        value < selected->max;
+
+    return true;
+  }
   Control::PositionHoldInput positionHoldInput(
       uint32_t now,
       bool requested,
@@ -248,6 +366,76 @@ public:
     }
 
     return result;
+  }
+  bool updatePositionHold(
+      uint32_t now,
+      float angleLimitRad,
+      Control::PositionAngles& angles)
+  {
+    angles = Control::PositionAngles{};
+
+    if (!Control::POSITION_AXES.valid())
+    {
+      resetPositionHold();
+
+      return false;
+    }
+
+    if (config.mixer.type != FC_MIXER_QUADX ||
+        !isModeActive(MODE_ARMED))
+    {
+      resetPositionHold();
+
+      return false;
+    }
+
+    bool requested = false;
+
+    const bool requestValid =
+        positionSwitch(requested);
+
+    auto input = positionHoldInput(
+        now,
+        requested,
+        requestValid);
+
+    if (isModeActive(MODE_BEGINNER) ||
+        isModeActive(MODE_SPORT) ||
+        isModeActive(MODE_HORIZON))
+    {
+      input.angleActive = false;
+    }
+
+    if (input.requested &&
+        (!state.altitude.command.active ||
+         !std::isfinite(state.altitude.blend) ||
+         state.altitude.blend < 0.99f))
+    {
+      input.altitudeReady = false;
+    }
+
+    const float yaw =
+        state.attitude.euler[AXIS_YAW];
+
+    const bool active = positionRoute.update(
+        input,
+        state.input.frameCount,
+        yaw,
+        angleLimitRad,
+        Control::POSITION_AXES);
+
+    if (!active ||
+        !positionRoute.read(now, angles))
+    {
+      clearMode(MODE_POSITION_HOLD);
+
+      return false;
+    }
+
+    state.mode.mask |=
+        1u << MODE_POSITION_HOLD;
+
+    return true;
   }
 
   bool accelActive() const
@@ -947,6 +1135,7 @@ public:
 
   ModelConfig config;
   ModelState state;
+  Control::PositionRoute positionRoute;
   Utils::Logger logger;
 
   void logStorageResult()

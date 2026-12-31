@@ -1,3 +1,4 @@
+#include "Control/PositionRoute.hpp"
 #include "Control/PositionHold.hpp"
 #include <limits>
 #include "Utils/HorizontalEstimator.hpp"
@@ -3695,9 +3696,622 @@ void test_group13d_model_gps_loss()
 
   TEST_ASSERT_EQUAL_UINT32(0u, invalid.frameId);
 }
+
+The following synthetic coordinate convention is used only in native tests. It does not establish the installed aircraft's conventions.
+static Espfc::Control::PositionAxes
+group13eTestAxes()
+{
+  Espfc::Control::PositionAxes axes;
+
+  axes.yawSign = 1;
+  axes.rollSign = 1;
+  axes.pitchSign = 1;
+
+  axes.headingOffsetRad = 0.0f;
+  axes.verified = true;
+
+  return axes;
+}
+
+static void group13eRelease(
+    Espfc::Control::PositionRoute& route,
+    Espfc::Control::PositionHoldInput& input)
+{
+  const auto axes = group13eTestAxes();
+
+  input.requested = false;
+
+  for (uint32_t frame = 1; frame <= 3; ++frame)
+  {
+    TEST_ASSERT_FALSE(
+        route.update(
+            input,
+            frame,
+            0.0f,
+            0.5f,
+            axes));
+  }
+
+  TEST_ASSERT_TRUE(route.released());
+}
+
+static void group13eCapture(
+    Espfc::Control::PositionRoute& route,
+    Espfc::Control::PositionHoldInput& input)
+{
+  group13eRelease(route, input);
+
+  input.requested = true;
+
+  TEST_ASSERT_TRUE(
+      route.update(
+          input,
+          4u,
+          0.0f,
+          0.5f,
+          group13eTestAxes()));
+
+  TEST_ASSERT_TRUE(route.active(input.nowUs));
+}
+
+void test_group13e_default_axes_locked()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  TEST_ASSERT_FALSE(
+      Espfc::Control::POSITION_AXES.valid());
+
+  TEST_ASSERT_FALSE(
+      route.update(
+          input,
+          1u,
+          0.0f,
+          0.5f,
+          Espfc::Control::POSITION_AXES));
+
+  TEST_ASSERT_FALSE(route.active(input.nowUs));
+}
+
+void test_group13e_invalid_axis_sign()
+{
+  auto axes = group13eTestAxes();
+
+  axes.rollSign = 0;
+
+  TEST_ASSERT_FALSE(axes.valid());
+
+  axes.rollSign = 1;
+  axes.yawSign = 2;
+
+  TEST_ASSERT_FALSE(axes.valid());
+}
+
+void test_group13e_invalid_heading_offset()
+{
+  auto axes = group13eTestAxes();
+
+  axes.headingOffsetRad =
+      std::numeric_limits<float>::quiet_NaN();
+
+  TEST_ASSERT_FALSE(axes.valid());
+}
+
+void test_group13e_transform_north()
+{
+  Espfc::Control::PositionAngles angles;
+
+  Espfc::Utils::HorizontalVector acceleration{
+      1.0f,
+      0.0f
+  };
+
+  TEST_ASSERT_TRUE(
+      Espfc::Control::PositionRoute::transform(
+          acceleration,
+          0.0f,
+          0.5f,
+          group13eTestAxes(),
+          angles));
+
+  TEST_ASSERT_TRUE(angles.valid);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      angles.roll);
+
+  TEST_ASSERT_TRUE(angles.pitch > 0.0f);
+}
+
+void test_group13e_transform_east()
+{
+  Espfc::Control::PositionAngles angles;
+
+  Espfc::Utils::HorizontalVector acceleration{
+      0.0f,
+      1.0f
+  };
+
+  TEST_ASSERT_TRUE(
+      Espfc::Control::PositionRoute::transform(
+          acceleration,
+          0.0f,
+          0.5f,
+          group13eTestAxes(),
+          angles));
+
+  TEST_ASSERT_TRUE(angles.roll > 0.0f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      angles.pitch);
+}
+
+void test_group13e_transform_yaw_90()
+{
+  Espfc::Control::PositionAngles angles;
+
+  Espfc::Utils::HorizontalVector acceleration{
+      1.0f,
+      0.0f
+  };
+
+  TEST_ASSERT_TRUE(
+      Espfc::Control::PositionRoute::transform(
+          acceleration,
+          1.57079632679f,
+          0.5f,
+          group13eTestAxes(),
+          angles));
+
+  TEST_ASSERT_TRUE(angles.roll < 0.0f);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      angles.pitch);
+}
+
+void test_group13e_transform_yaw_180()
+{
+  Espfc::Control::PositionAngles angles;
+
+  Espfc::Utils::HorizontalVector acceleration{
+      1.0f,
+      0.0f
+  };
+
+  TEST_ASSERT_TRUE(
+      Espfc::Control::PositionRoute::transform(
+          acceleration,
+          3.14159265359f,
+          0.5f,
+          group13eTestAxes(),
+          angles));
+
+  TEST_ASSERT_TRUE(angles.pitch < 0.0f);
+}
+
+void test_group13e_transform_yaw_negative_90()
+{
+  Espfc::Control::PositionAngles angles;
+
+  Espfc::Utils::HorizontalVector acceleration{
+      1.0f,
+      0.0f
+  };
+
+  TEST_ASSERT_TRUE(
+      Espfc::Control::PositionRoute::transform(
+          acceleration,
+          -1.57079632679f,
+          0.5f,
+          group13eTestAxes(),
+          angles));
+
+  TEST_ASSERT_TRUE(angles.roll > 0.0f);
+}
+
+void test_group13e_heading_offset()
+{
+  auto axes = group13eTestAxes();
+
+  axes.headingOffsetRad = 1.57079632679f;
+
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_TRUE(
+      Espfc::Control::PositionRoute::transform(
+          {1.0f, 0.0f},
+          0.0f,
+          0.5f,
+          axes,
+          angles));
+
+  TEST_ASSERT_TRUE(angles.roll < 0.0f);
+}
+
+void test_group13e_angular_limit()
+{
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_TRUE(
+      Espfc::Control::PositionRoute::transform(
+          {1.0f, 1.0f},
+          0.0f,
+          0.5f,
+          group13eTestAxes(),
+          angles));
+
+  const float magnitude = std::sqrt(
+      angles.roll * angles.roll +
+      angles.pitch * angles.pitch);
+
+  TEST_ASSERT_TRUE(
+      magnitude <=
+      Espfc::Control::PositionRoute::MAX_TILT_RAD +
+          0.0001f);
+}
+
+void test_group13e_configured_angle_limit()
+{
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_TRUE(
+      Espfc::Control::PositionRoute::transform(
+          {1.0f, 1.0f},
+          0.0f,
+          0.05f,
+          group13eTestAxes(),
+          angles));
+
+  const float magnitude = std::sqrt(
+      angles.roll * angles.roll +
+      angles.pitch * angles.pitch);
+
+  TEST_ASSERT_TRUE(magnitude <= 0.0501f);
+}
+
+void test_group13e_nan_heading()
+{
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_FALSE(
+      Espfc::Control::PositionRoute::transform(
+          {1.0f, 0.0f},
+          std::numeric_limits<float>::quiet_NaN(),
+          0.5f,
+          group13eTestAxes(),
+          angles));
+
+  TEST_ASSERT_FALSE(angles.valid);
+}
+
+void test_group13e_excessive_acceleration()
+{
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_FALSE(
+      Espfc::Control::PositionRoute::transform(
+          {2.0f, 2.0f},
+          0.0f,
+          0.5f,
+          group13eTestAxes(),
+          angles));
+}
+
+void test_group13e_switch_release_frames()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  for (int i = 0; i < 50; ++i)
+  {
+    TEST_ASSERT_FALSE(
+        route.update(
+            input,
+            1u,
+            0.0f,
+            0.5f,
+            group13eTestAxes()));
+  }
+
+  TEST_ASSERT_FALSE(route.released());
+
+  route.update(
+      input, 2u, 0.0f, 0.5f,
+      group13eTestAxes());
+
+  TEST_ASSERT_FALSE(route.released());
+
+  route.update(
+      input, 3u, 0.0f, 0.5f,
+      group13eTestAxes());
+
+  TEST_ASSERT_TRUE(route.released());
+}
+
+void test_group13e_capture()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_TRUE(
+      route.read(input.nowUs, angles));
+
+  TEST_ASSERT_TRUE(angles.valid);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      angles.roll);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.0001f,
+      0.0f,
+      angles.pitch);
+}
+
+void test_group13e_controller_route()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  input.position.north = 2.5f;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_TRUE(
+      route.update(
+          input, 5u, 0.0f, 0.5f,
+          group13eTestAxes()));
+
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_TRUE(
+      route.read(input.nowUs, angles));
+
+  TEST_ASSERT_TRUE(angles.pitch < 0.0f);
+}
+
+void test_group13e_gps_loss_latches()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  input.navigationReady = false;
+
+  TEST_ASSERT_FALSE(
+      route.update(
+          input, 5u, 0.0f, 0.5f,
+          group13eTestAxes()));
+
+  input.navigationReady = true;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_FALSE(
+      route.update(
+          input, 6u, 0.0f, 0.5f,
+          group13eTestAxes()));
+
+  TEST_ASSERT_FALSE(route.released());
+}
+
+void test_group13e_frame_change()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  input.frameId = 2u;
+
+  group13dAdvance(input);
+
+  TEST_ASSERT_FALSE(
+      route.update(
+          input, 5u, 0.0f, 0.5f,
+          group13eTestAxes()));
+
+  TEST_ASSERT_FALSE(route.released());
+}
+
+void test_group13e_receiver_loss()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  input.receiverReady = false;
+
+  TEST_ASSERT_FALSE(
+      route.update(
+          input, 5u, 0.0f, 0.5f,
+          group13eTestAxes()));
+
+  TEST_ASSERT_FALSE(route.active(input.nowUs));
+}
+
+void test_group13e_heading_loss()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  input.headingReady = false;
+
+  TEST_ASSERT_FALSE(
+      route.update(
+          input, 5u, 0.0f, 0.5f,
+          group13eTestAxes()));
+}
+
+void test_group13e_altitude_loss()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  input.altitudeReady = false;
+
+  TEST_ASSERT_FALSE(
+      route.update(
+          input, 5u, 0.0f, 0.5f,
+          group13eTestAxes()));
+}
+
+void test_group13e_pilot_override()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  input.pitchStick = 0.2f;
+
+  TEST_ASSERT_FALSE(
+      route.update(
+          input, 5u, 0.0f, 0.5f,
+          group13eTestAxes()));
+
+  TEST_ASSERT_FALSE(route.released());
+}
+
+void test_group13e_stale_output()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_FALSE(
+      route.read(
+          input.nowUs + 500000u,
+          angles));
+
+  TEST_ASSERT_FALSE(angles.valid);
+}
+
+void test_group13e_route_reset()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  group13eCapture(route, input);
+
+  route.reset();
+
+  TEST_ASSERT_FALSE(route.active(input.nowUs));
+
+  TEST_ASSERT_FALSE(route.released());
+
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_FALSE(
+      route.read(input.nowUs, angles));
+}
+
+void test_group13e_diagnostics()
+{
+  Espfc::Control::PositionRoute route;
+
+  auto input = group13dInput();
+
+  input.position = {3.0f, 5.0f};
+
+  group13eCapture(route, input);
+
+  Espfc::Control::PositionHoldOutput output;
+
+  TEST_ASSERT_TRUE(
+      route.diagnostics(input.nowUs, output));
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      3.0f,
+      output.target.north);
+
+  TEST_ASSERT_FLOAT_WITHIN(
+      0.001f,
+      5.0f,
+      output.target.east);
+}
+
+void test_group13e_model_route_locked()
+{
+  GpsSensorFixture f;
+
+  Espfc::Control::PositionAngles angles;
+
+  TEST_ASSERT_FALSE(
+      f.model.updatePositionHold(
+          1000000u,
+          0.5f,
+          angles));
+
+  TEST_ASSERT_FALSE(angles.valid);
+
+  TEST_ASSERT_FALSE(
+      f.model.isModeActive(
+          Espfc::MODE_POSITION_HOLD));
+}
 int main()
 {
   UNITY_BEGIN();
+  RUN_TEST(test_group13e_default_axes_locked);
+  RUN_TEST(test_group13e_invalid_axis_sign);
+  RUN_TEST(test_group13e_invalid_heading_offset);
+  RUN_TEST(test_group13e_transform_north);
+  RUN_TEST(test_group13e_transform_east);
+  RUN_TEST(test_group13e_transform_yaw_90);
+  RUN_TEST(test_group13e_transform_yaw_180);
+  RUN_TEST(test_group13e_transform_yaw_negative_90);
+  RUN_TEST(test_group13e_heading_offset);
+  RUN_TEST(test_group13e_angular_limit);
+  RUN_TEST(test_group13e_configured_angle_limit);
+  RUN_TEST(test_group13e_nan_heading);
+  RUN_TEST(test_group13e_excessive_acceleration);
+  RUN_TEST(test_group13e_switch_release_frames);
+  RUN_TEST(test_group13e_capture);
+  RUN_TEST(test_group13e_controller_route);
+  RUN_TEST(test_group13e_gps_loss_latches);
+  RUN_TEST(test_group13e_frame_change);
+  RUN_TEST(test_group13e_receiver_loss);
+  RUN_TEST(test_group13e_heading_loss);
+  RUN_TEST(test_group13e_altitude_loss);
+  RUN_TEST(test_group13e_pilot_override);
+  RUN_TEST(test_group13e_stale_output);
+  RUN_TEST(test_group13e_route_reset);
+  RUN_TEST(test_group13e_diagnostics);
+  RUN_TEST(test_group13e_model_route_locked);
   RUN_TEST(test_group13d_initial_state);
   RUN_TEST(test_group13d_boot_request_blocked);
   RUN_TEST(test_group13d_capture_position);
