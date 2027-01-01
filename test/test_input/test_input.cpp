@@ -1731,12 +1731,54 @@ void test_crsf_requires_arm_release_after_failsafe()
   TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
   TEST_ASSERT_TRUE(model.state.input.armReleaseRequired);
 
+  TEST_ASSERT_EQUAL_UINT32(
+      DISARM_REASON_FAILSAFE,
+      model.state.mode.disarmReason);
+
+  TEST_ASSERT_EQUAL(
+      FC_FAILSAFE_LANDED,
+      model.state.failsafe.phase);
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_ALTHOLD));
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_HEADING_HOLD));
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_POSITION_HOLD));
+
+  TEST_ASSERT_FALSE(
+      model.altitudeReady(now));
+
+  TEST_ASSERT_FALSE(
+      model.headingReady(now));
+
+  TEST_ASSERT_FALSE(
+      model.state.mode.headingCaptured);
+
+  TEST_ASSERT_EQUAL_FLOAT(
+      0.0f,
+      model.state.altitude.blend);
+
   controls.flags = PilotLink::ARM;
 
   for (int i = 0; i < 6; ++i) receive();
 
   TEST_ASSERT_FALSE(model.isModeActive(MODE_ARMED));
   TEST_ASSERT_TRUE(model.state.input.armReleaseRequired);
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_ALTHOLD));
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_POSITION_HOLD));
+
+  TEST_ASSERT_FALSE(
+      model.isModeActive(MODE_HEADING_HOLD));
+
+  TEST_ASSERT_FALSE(
+      model.altitudeReady(now));
 
   controls.flags = 0;
   receive();

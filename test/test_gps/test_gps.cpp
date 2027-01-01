@@ -4724,9 +4724,226 @@ static void test_group15_serial_backpressure()
 
   TEST_ASSERT_FALSE(stream.data.empty());
 }
+static void test_group17_no_home_at_startup()
+{
+  GpsSensorFixture f;
+
+  const auto& gps = f.model.state.gps;
+
+  TEST_ASSERT_FALSE(gps.homeSet);
+  TEST_ASSERT_FALSE(gps.isHomeValid());
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsNavigationReady(0u));
+
+  TEST_ASSERT_FALSE(
+      f.model.horizontalEstimateReady(0u));
+}
+
+static void test_group17_home_rejected_without_fix()
+{
+  GpsSensorFixture f;
+
+  auto& gps = f.model.state.gps;
+
+  gps.present = true;
+  gps.fix = false;
+  gps.fixType = 0;
+
+  TEST_ASSERT_FALSE(f.model.setGpsHome());
+  TEST_ASSERT_FALSE(f.model.setGpsHome(true));
+
+  TEST_ASSERT_FALSE(gps.homeSet);
+  TEST_ASSERT_FALSE(gps.isHomeValid());
+}
+
+static void test_group17_stored_home_does_not_restore_navigation()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  TEST_ASSERT_TRUE(f.model.setGpsHome());
+
+  auto& gps = f.model.state.gps;
+
+  TEST_ASSERT_TRUE(gps.homeSet);
+
+  const uint32_t staleTime =
+      gps.lastMsgTs + 500000u;
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsNavigationReady(staleTime));
+
+  TEST_ASSERT_FALSE(
+      f.model.horizontalEstimateReady(staleTime));
+}
+
+static void test_group17_fix_loss_invalidates_home_use()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  TEST_ASSERT_TRUE(f.model.setGpsHome());
+
+  auto& gps = f.model.state.gps;
+
+  gps.fix = false;
+  gps.fixType = 0;
+
+  TEST_ASSERT_FALSE(gps.isHomeValid());
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsDiagnosticReady(gps.lastMsgTs));
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsNavigationReady(gps.lastMsgTs));
+
+  TEST_ASSERT_FALSE(
+      f.model.horizontalEstimateReady(gps.lastMsgTs));
+
+  TEST_ASSERT_FALSE(f.model.setGpsHome(true));
+}
+
+static void test_group17_diagnostic_reset_invalidates_navigation()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  TEST_ASSERT_TRUE(f.model.setGpsHome());
+
+  auto& gps = f.model.state.gps;
+
+  gps.resetDiagnostics();
+
+  TEST_ASSERT_FALSE(gps.present);
+  TEST_ASSERT_FALSE(gps.fix);
+  TEST_ASSERT_FALSE(gps.isHomeValid());
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsDiagnosticReady(0u));
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsNavigationReady(0u));
+
+  TEST_ASSERT_FALSE(
+      f.model.horizontalEstimateReady(0u));
+
+  TEST_ASSERT_FALSE(f.model.setGpsHome());
+  TEST_ASSERT_FALSE(f.model.setGpsHome(true));
+}
+
+static void test_group17_disabled_gps_blocks_navigation()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  TEST_ASSERT_TRUE(f.model.setGpsHome());
+
+  const uint32_t now =
+      f.model.state.gps.lastMsgTs;
+
+  f.model.config.featureMask &=
+      ~Espfc::FEATURE_GPS;
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsDiagnosticReady(now));
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsNavigationReady(now));
+
+  TEST_ASSERT_FALSE(
+      f.model.horizontalEstimateReady(now));
+
+  TEST_ASSERT_FALSE(f.model.setGpsHome(true));
+}
+
+static void test_group17_position_axes_remain_locked()
+{
+  TEST_ASSERT_FALSE(
+      Espfc::Control::POSITION_AXES.verified);
+
+  TEST_ASSERT_FALSE(
+      Espfc::Control::POSITION_AXES.valid());
+}
+
+static void test_group17_navigation_timeout_preserves_home()
+{
+  GpsSensorFixture f;
+
+  auto pvt = group13bGoodPvt();
+
+  group13bQualify(f, pvt);
+
+  TEST_ASSERT_TRUE(f.model.setGpsHome());
+
+  auto& gps = f.model.state.gps;
+
+  const int32_t originalLatitude =
+      gps.location.home.lat;
+
+  const int32_t originalLongitude =
+      gps.location.home.lon;
+
+  const uint32_t expired =
+      gps.lastMsgTs + 2000000u;
+
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(expired);
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsDiagnosticReady(expired));
+
+  TEST_ASSERT_FALSE(
+      f.model.gpsNavigationReady(expired));
+
+  TEST_ASSERT_FALSE(f.model.setGpsHome(true));
+
+  TEST_ASSERT_EQUAL_INT32(
+      originalLatitude,
+      gps.location.home.lat);
+
+  TEST_ASSERT_EQUAL_INT32(
+      originalLongitude,
+      gps.location.home.lon);
+}
 int main()
 {
   UNITY_BEGIN();
+
+  RUN_TEST(test_group17_no_home_at_startup);
+
+  RUN_TEST(
+      test_group17_home_rejected_without_fix);
+
+  RUN_TEST(
+      test_group17_stored_home_does_not_restore_navigation);
+
+  RUN_TEST(
+      test_group17_fix_loss_invalidates_home_use);
+
+  RUN_TEST(
+      test_group17_diagnostic_reset_invalidates_navigation);
+
+  RUN_TEST(
+      test_group17_disabled_gps_blocks_navigation);
+
+  RUN_TEST(
+      test_group17_position_axes_remain_locked);
+
+  RUN_TEST(
+      test_group17_navigation_timeout_preserves_home);
 
   RUN_TEST(test_group15_gps_disabled);
   RUN_TEST(test_group15_no_receiver);
