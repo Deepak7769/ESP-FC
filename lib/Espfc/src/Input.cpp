@@ -12,6 +12,10 @@ Input::Input(Model& model, TelemetryManager& telemetry): _model(model), _telemet
 
 int Input::begin()
 {
+#if defined(ESPFC_RX_INA219_DISPLAY)
+  _model.state.rxVoltageDisplay.reset();
+#endif
+
   _device = getInputDevice();
 
   _model.state.input.channelCount =
@@ -449,7 +453,20 @@ Device::InputDevice* Input::getInputDevice()
         return &_sbus;
 
       case SERIALRX_CRSF:
-        _crsf.begin(serial, _model.isFeatureActive(FEATURE_TELEMETRY) ? &_telemetry : nullptr);
+#if defined(ESPFC_RX_INA219_DISPLAY)
+        _crsf.begin(
+            serial,
+            _model.isFeatureActive(FEATURE_TELEMETRY)
+                ? &_telemetry
+                : nullptr,
+            &_model.state.rxVoltageDisplay);
+#else
+        _crsf.begin(
+            serial,
+            _model.isFeatureActive(FEATURE_TELEMETRY)
+                ? &_telemetry
+                : nullptr);
+#endif
         _model.logger.info().logln("RX CRSF");
         return &_crsf;
     }

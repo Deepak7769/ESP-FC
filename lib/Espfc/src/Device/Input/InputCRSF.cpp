@@ -10,12 +10,31 @@ using namespace Espfc::Rc;
 
 InputCRSF::InputCRSF(): _serial(nullptr), _telemetry(nullptr), _state(CRSF_ADDR), _idx(0), _new_data(false) {}
 
-int InputCRSF::begin(Stream::ReadWritable* serial, TelemetryManager* telemetry)
+int InputCRSF::begin(
+    Stream::ReadWritable* serial,
+    TelemetryManager* telemetry,
+    Utils::RxVoltageDisplay* voltageDisplay)
 {
   _serial = serial;
   _telemetry = telemetry;
 
   const uint32_t now = micros();
+
+#if defined(ESPFC_RX_INA219_DISPLAY)
+  _voltageDisplay = voltageDisplay;
+
+  _voltageSession = 0;
+  _voltageSequence = 0;
+  _voltageSequenceValid = false;
+  _voltageExpiryCheckUs = now;
+
+  if (_voltageDisplay)
+  {
+    _voltageDisplay->reset();
+  }
+#else
+  (void)voltageDisplay;
+#endif
   _lastTelemetryTime = now;
   _lastRxTime = now;
 
@@ -43,6 +62,15 @@ InputStatus FAST_CODE_ATTR InputCRSF::update()
   if (!_serial) return INPUT_IDLE;
 
   const uint32_t now = micros();
+
+#if defined(ESPFC_RX_INA219_DISPLAY)
+  if (_voltageDisplay &&
+      uint32_t(now - _voltageExpiryCheckUs) >= VOLTAGE_EXPIRY_CHECK_US)
+  {
+    _voltageExpiryCheckUs = now;
+    _voltageDisplay->expire(millis());
+  }
+#endif
 
   if (_state != CRSF_ADDR && uint32_t(now - _lastRxTime) >= FRAME_GAP_TIMEOUT_US)
   {
@@ -214,6 +242,12 @@ void FAST_CODE_ATTR InputCRSF::apply(const CrsfMessage& msg)
       applyLinkStats(msg);
       break;
 
+#if defined(ESPFC_RX_INA219_DISPLAY)
+    case CRSF_FRAMETYPE_ESPFC_RX_VOLTAGE:
+      applyRxVoltage(msg);
+      break;
+#endif
+
     case CRSF_FRAMETYPE_MSP_REQ:
     case CRSF_FRAMETYPE_MSP_WRITE:
       applyMspReq(msg);
@@ -224,6 +258,124 @@ void FAST_CODE_ATTR InputCRSF::apply(const CrsfMessage& msg)
   }
 }
 
+#if defined(ESPFC_RX_INA219_DISPLAY)
+
+void FAST_CODE_ATTR InputCRSF::applyRxVoltage(
+    const CrsfMessage& msg)
+{
+  using Display = Utils::RxVoltageDisplay;
+  using Status = Display::Status;
+
+  if (!_voltageDisplay) return;
+
+  if (msg.size != VOLTAGE_FRAME_SIZE) return;
+
+  const uint8_t* p = msg.payload;
+
+  if (p[0] != CRSF_ADDRESS_FLIGHT_CONTROLLER) return;
+  if (p[1] != CRSF_ADDRESS_CRSF_RECEIVER) return;
+
+  // Private protocol identifier: "IN", version 1.
+  if (p[2] != 0x49u || p[3] != 0x4Eu) return;
+  if (p[4] != 0x01u) return;
+
+  const uint8_t status = p[5];
+
+  const uint32_t session =
+      (uint32_t(p[6]) << 24) |
+      (uint32_t(p[7]) << 16) |
+      (uint32_t(p[8]) << 8) |
+      uint32_t(p[9]);
+
+  const uint32_t sequence =
+      (uint32_t(p[10]) << 24) |
+      (uint32_t(p[11]) << 16) |
+      (uint32_t(p[12]) << 8) |
+      uint32_t(p[13]);
+
+  const uint16_t ageMs =
+      static_cast<uint16_t>(
+          (uint16_t(p[14]) << 8) |
+          uint16_t(p[15]));
+
+  const uint16_t millivolts =
+      static_cast<uint16_t>(
+          (uint16_t(p[16]) << 8) |
+          uint16_t(p[17]));
+
+  if (_voltageSequenceValid)
+  {
+    if (session == _voltageSession)
+    {
+      const uint32_t delta =
+          uint32_t(sequence - _voltageSequence);
+
+      if (delta == 0u || delta >= 0x80000000u)
+      {
+        return;
+      }
+    }
+    else
+    {
+      const uint32_t sessionDelta =
+          uint32_t(session - _voltageSession);
+
+      if (sessionDelta >= 0x80000000u)
+      {
+        return;
+      }
+
+      _voltageDisplay->reset();
+    }
+  }
+
+  _voltageSession = session;
+  _voltageSequence = sequence;
+  _voltageSequenceValid = true;
+
+  switch (status)
+  {
+    case 0x00u:
+      break;
+
+    case 0x01u:
+      _voltageDisplay->invalidate(Status::SENSOR_ERROR);
+      return;
+
+    case 0x02u:
+      _voltageDisplay->invalidate(Status::INVALID);
+      return;
+
+    case 0x03u:
+      _voltageDisplay->invalidate(Status::STALE);
+      return;
+
+    default:
+      _voltageDisplay->invalidate(Status::INVALID);
+      return;
+  }
+
+  if (ageMs >= Display::TIMEOUT_MS)
+  {
+    _voltageDisplay->invalidate(Status::STALE);
+    return;
+  }
+
+  if (millivolts == 0u ||
+      millivolts > Display::MAX_MILLIVOLTS)
+  {
+    _voltageDisplay->invalidate(Status::INVALID);
+    return;
+  }
+
+  const uint32_t nowMs = millis();
+
+  _voltageDisplay->accept(
+      millivolts,
+      uint32_t(nowMs - ageMs));
+}
+
+#endif
 void FAST_CODE_ATTR InputCRSF::applyLinkStats(const CrsfMessage& msg)
 {
   if (msg.size < sizeof(CrsfLinkStats) + 2) return;

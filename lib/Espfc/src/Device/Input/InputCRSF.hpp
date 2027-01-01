@@ -3,6 +3,7 @@
 #include "Device/InputDevice.hpp"
 #include "Rc/Crsf.hpp"
 #include "TelemetryManager.hpp"
+#include "Utils/RxVoltageDisplay.hpp"
 
 // https://github.com/CapnBry/CRServoF/blob/master/lib/CrsfSerial/crsf_protocol.h
 // https://github.com/AlessioMorale/crsf_parser/tree/master
@@ -24,7 +25,10 @@ public:
 
   InputCRSF();
 
-  int begin(Stream::ReadWritable* serial, TelemetryManager* telemetry);
+  int begin(
+      Stream::ReadWritable* serial,
+      TelemetryManager* telemetry,
+      Utils::RxVoltageDisplay* voltageDisplay = nullptr);
   virtual InputStatus update() override;
   virtual uint16_t get(uint8_t i) const override;
   virtual void get(uint16_t* data, size_t len) const override;
@@ -42,6 +46,10 @@ private:
   void applyLinkStats(const Rc::CrsfMessage& msg);
   void applyChannels(const Rc::CrsfMessage& msg);
   void applyMspReq(const Rc::CrsfMessage& msg);
+
+#if defined(ESPFC_RX_INA219_DISPLAY)
+  void applyRxVoltage(const Rc::CrsfMessage& msg);
+#endif
 
   static constexpr size_t CHANNELS = 16;
   static constexpr uint32_t TELEMETRY_INTERVAL = 20000u;
@@ -62,6 +70,18 @@ private:
   Rc::CrsfLinkStats _linkStats{};
   uint32_t _lastLinkStatsTime = 0;
   bool _linkStatsValid = false;
+
+#if defined(ESPFC_RX_INA219_DISPLAY)
+  Utils::RxVoltageDisplay* _voltageDisplay = nullptr;
+
+  uint32_t _voltageSession = 0;
+  uint32_t _voltageSequence = 0;
+  uint32_t _voltageExpiryCheckUs = 0;
+  bool _voltageSequenceValid = false;
+
+  static constexpr uint32_t VOLTAGE_EXPIRY_CHECK_US = 100000u;
+  static constexpr uint8_t VOLTAGE_FRAME_SIZE = 20u;
+#endif
 
   Connect::MspMessage _msg;
 };

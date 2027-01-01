@@ -839,6 +839,292 @@ void test_crsf_decode_msp_continuation_after_complete()
   TEST_ASSERT_EQUAL_UINT16(0, m.received);
 }
 
+#if defined(ESPFC_RX_INA219_DISPLAY)
+
+static CrsfMessage makeRxVoltageFrame(
+    uint32_t session,
+    uint32_t sequence,
+    uint16_t millivolts,
+    uint8_t status = 0,
+    uint16_t ageMs = 0)
+{
+  CrsfMessage frame{};
+
+  frame.prepare(CRSF_FRAMETYPE_ESPFC_RX_VOLTAGE);
+
+  frame.writeU8(CRSF_ADDRESS_FLIGHT_CONTROLLER);
+  frame.writeU8(CRSF_ADDRESS_CRSF_RECEIVER);
+
+  frame.writeU8(0x49);
+  frame.writeU8(0x4E);
+  frame.writeU8(0x01);
+  frame.writeU8(status);
+
+  frame.writeU8(uint8_t(session >> 24));
+  frame.writeU8(uint8_t(session >> 16));
+  frame.writeU8(uint8_t(session >> 8));
+  frame.writeU8(uint8_t(session));
+
+  frame.writeU8(uint8_t(sequence >> 24));
+  frame.writeU8(uint8_t(sequence >> 16));
+  frame.writeU8(uint8_t(sequence >> 8));
+  frame.writeU8(uint8_t(sequence));
+
+  frame.writeU8(uint8_t(ageMs >> 8));
+  frame.writeU8(uint8_t(ageMs));
+
+  frame.writeU8(uint8_t(millivolts >> 8));
+  frame.writeU8(uint8_t(millivolts));
+
+  frame.finalize();
+
+  return frame;
+}
+
+static void receiveRxVoltageFrame(
+    InputCRSF& input,
+    MockSerialStream& serial,
+    const CrsfMessage& frame)
+{
+  const auto* bytes =
+      reinterpret_cast<const uint8_t*>(&frame);
+
+  serial.rx.insert(
+      serial.rx.end(),
+      bytes,
+      bytes + frame.size + 2);
+
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+}
+
+void test_crsf_rx_voltage_known_frame()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0u);
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1000u);
+
+  Utils::RxVoltageDisplay display;
+  MockSerialStream serial;
+  InputCRSF input;
+
+  input.begin(&serial, nullptr, &display);
+
+  const uint8_t data[] = {
+      0xC8, 0x14, 0x6F, 0xC8, 0xEC,
+      0x49, 0x4E, 0x01, 0x00,
+      0x00, 0x00, 0x00, 0x01,
+      0x00, 0x00, 0x00, 0x01,
+      0x00, 0x00, 0x30, 0xC0, 0xE7
+  };
+
+  serial.rx.insert(
+      serial.rx.end(),
+      data,
+      data + sizeof(data));
+
+  TEST_ASSERT_EQUAL(INPUT_IDLE, input.update());
+
+  TEST_ASSERT_EQUAL_UINT16(
+      12480, display.millivolts(1000u));
+
+  TEST_ASSERT_EQUAL_UINT16(0, input.get(2));
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(2000u));
+}
+
+void test_crsf_rx_voltage_duplicate_timeout()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0u);
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1000u);
+
+  Utils::RxVoltageDisplay display;
+  MockSerialStream serial;
+  InputCRSF input;
+
+  input.begin(&serial, nullptr, &display);
+
+  const auto frame =
+      makeRxVoltageFrame(1u, 10u, 12480u);
+
+  receiveRxVoltageFrame(input, serial, frame);
+
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1900u);
+
+  receiveRxVoltageFrame(input, serial, frame);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      12480, display.millivolts(1999u));
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(2000u));
+}
+
+void test_crsf_rx_voltage_sensor_errors()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0u);
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1000u);
+
+  Utils::RxVoltageDisplay display;
+  MockSerialStream serial;
+  InputCRSF input;
+
+  input.begin(&serial, nullptr, &display);
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(1u, 1u, 12480u));
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(1u, 2u, 0u, 1u));
+
+  TEST_ASSERT_TRUE(
+      display.status(1000u) ==
+      Utils::RxVoltageDisplay::Status::SENSOR_ERROR);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(1000u));
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(1u, 3u, 26001u));
+
+  TEST_ASSERT_TRUE(
+      display.status(1000u) ==
+      Utils::RxVoltageDisplay::Status::INVALID);
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(1u, 4u, 12480u, 0u, 1000u));
+
+  TEST_ASSERT_TRUE(
+      display.status(1000u) ==
+      Utils::RxVoltageDisplay::Status::STALE);
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(1u, 5u, 12340u));
+
+  TEST_ASSERT_EQUAL_UINT16(
+      12340, display.millivolts(1000u));
+}
+
+void test_crsf_rx_voltage_crc_and_address()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0u);
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1000u);
+
+  Utils::RxVoltageDisplay display;
+  MockSerialStream serial;
+  InputCRSF input;
+
+  input.begin(&serial, nullptr, &display);
+
+  auto frame = makeRxVoltageFrame(1u, 1u, 12480u);
+
+  frame.writeCRC(frame.crc() ^ 0x01u);
+
+  receiveRxVoltageFrame(input, serial, frame);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(1000u));
+
+  frame = makeRxVoltageFrame(1u, 2u, 12480u);
+
+  frame.payload[0] = CRSF_ADDRESS_RADIO_TRANSMITTER;
+  frame.finalize();
+
+  receiveRxVoltageFrame(input, serial, frame);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(1000u));
+
+  frame = makeRxVoltageFrame(1u, 3u, 12480u);
+
+  frame.payload[1] = CRSF_ADDRESS_FLIGHT_CONTROLLER;
+  frame.finalize();
+
+  receiveRxVoltageFrame(input, serial, frame);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(1000u));
+
+  frame = makeRxVoltageFrame(1u, 4u, 12480u);
+
+  frame.size--;
+  frame.finalize();
+
+  receiveRxVoltageFrame(input, serial, frame);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(1000u));
+}
+
+void test_crsf_rx_voltage_sequence_and_restart()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0u);
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1000u);
+
+  Utils::RxVoltageDisplay display;
+  MockSerialStream serial;
+  InputCRSF input;
+
+  input.begin(&serial, nullptr, &display);
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(5u, 20u, 12480u));
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(5u, 19u, 11000u));
+
+  TEST_ASSERT_EQUAL_UINT16(
+      12480, display.millivolts(1000u));
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(6u, 1u, 12340u));
+
+  TEST_ASSERT_EQUAL_UINT16(
+      12340, display.millivolts(1000u));
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(5u, 21u, 11000u));
+
+  TEST_ASSERT_EQUAL_UINT16(
+      12340, display.millivolts(1000u));
+
+  input.begin(&serial, nullptr, &display);
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(1000u));
+}
+
+void test_crsf_rx_voltage_measurement_age()
+{
+  When(Method(ArduinoFake(), micros)).AlwaysReturn(0u);
+  When(Method(ArduinoFake(), millis)).AlwaysReturn(1000u);
+
+  Utils::RxVoltageDisplay display;
+  MockSerialStream serial;
+  InputCRSF input;
+
+  input.begin(&serial, nullptr, &display);
+
+  receiveRxVoltageFrame(
+      input, serial,
+      makeRxVoltageFrame(1u, 1u, 12480u, 0u, 400u));
+
+  TEST_ASSERT_EQUAL_UINT16(
+      12480, display.millivolts(1599u));
+
+  TEST_ASSERT_EQUAL_UINT16(
+      0, display.millivolts(1600u));
+}
+
+#endif
 void test_input_crsf_rc_short_frame_ignored()
 {
   InputCRSF input;
@@ -2046,6 +2332,15 @@ int main(int argc, char** argv)
   RUN_TEST(test_crsf_decode_msp_v2_size_too_large);
   RUN_TEST(test_crsf_decode_msp_continuation_too_short_frame);
   RUN_TEST(test_crsf_decode_msp_continuation_after_complete);
+#if defined(ESPFC_RX_INA219_DISPLAY)
+  RUN_TEST(test_crsf_rx_voltage_known_frame);
+  RUN_TEST(test_crsf_rx_voltage_duplicate_timeout);
+  RUN_TEST(test_crsf_rx_voltage_sensor_errors);
+  RUN_TEST(test_crsf_rx_voltage_crc_and_address);
+  RUN_TEST(test_crsf_rx_voltage_sequence_and_restart);
+  RUN_TEST(test_crsf_rx_voltage_measurement_age);
+#endif
+
   RUN_TEST(test_input_crsf_rc_short_frame_ignored);
   RUN_TEST(test_input_crsf_bad_crc_preserves_throttle_and_recovers);
   RUN_TEST(test_input_crsf_reinitialization_clears_parser_state);
