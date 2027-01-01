@@ -3,7 +3,22 @@
 
 namespace Espfc {
 
-TelemetryManager::TelemetryManager(Model& model): _model(model), _msp(model), _text(model), _crsf(model) {}
+namespace {
+
+#if defined(ESPFC_GPS_SNAPSHOT_TELEMETRY)
+constexpr bool GPS_SNAPSHOT_ENABLED = true;
+#else
+constexpr bool GPS_SNAPSHOT_ENABLED = false;
+#endif
+
+} // namespace
+
+TelemetryManager::TelemetryManager(Model& model):
+    _model(model),
+    _msp(model),
+    _text(model),
+    _crsf(model, GPS_SNAPSHOT_ENABLED)
+{}
 
 int TelemetryManager::process(Stream::ReadWritable& s, TelemetryProtocol protocol) const
 {

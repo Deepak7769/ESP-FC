@@ -8,6 +8,7 @@
 
 #include "MockSerialStream.hpp"
 #include "Sensor/GpsSensor.hpp"
+#include "Telemetry/TelemetryCRSF.hpp"
 #include <ArduinoFake.h>
 #include <Gps.hpp>
 #include <GpsParser.hpp>
@@ -4283,9 +4284,468 @@ void test_group13e_model_route_locked()
       f.model.isModeActive(
           Espfc::MODE_POSITION_HOLD));
 }
+static void prepareGroup15Gps(
+    GpsSensorFixture& f)
+{
+  auto& gps = f.model.state.gps;
+
+  f.model.config.featureMask |= Espfc::FEATURE_GPS;
+
+  gps.present = true;
+  gps.diagnosticSampleSeen = true;
+  gps.diagnosticRepeated = false;
+  gps.diagnosticOutOfOrder = false;
+  gps.diagnosticInvalidLlh = false;
+  gps.diagnosticExpired = false;
+
+  gps.fix = true;
+  gps.fixType = 3;
+  gps.numSats = 12;
+
+  gps.lastMsgTs = 1000000u;
+  gps.time = 123456u;
+
+  gps.location.raw.lat = 123456789;
+  gps.location.raw.lon = -123456789;
+  gps.location.raw.height = 125000;
+
+  gps.velocity.raw.groundSpeed = 1000;
+  gps.velocity.raw.heading = 9000000;
+}
+
+static void test_group15_gps_disabled()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  f.model.config.featureMask &= ~Espfc::FEATURE_GPS;
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::DISABLED),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(1000000u)));
+}
+
+static void test_group15_no_receiver()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  f.model.state.gps.present = false;
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::NO_RECEIVER),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(1000000u)));
+}
+
+static void test_group15_no_sample()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  f.model.state.gps.diagnosticSampleSeen = false;
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::NO_SAMPLE),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(1000000u)));
+}
+
+static void test_group15_valid_sample()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::VALID),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(1100000u)));
+}
+
+static void test_group15_stale_boundary()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::VALID),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(2999999u)));
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::STALE),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(3000000u)));
+}
+
+static void test_group15_expired_latch()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  f.model.state.gps.diagnosticExpired = true;
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::STALE),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(1000001u)));
+}
+
+static void test_group15_repeated_sample()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  f.model.state.gps.diagnosticRepeated = true;
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::REPEATED),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(1000000u)));
+}
+
+static void test_group15_out_of_order()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  f.model.state.gps.diagnosticOutOfOrder = true;
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::OUT_OF_ORDER),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(1000000u)));
+}
+
+static void test_group15_no_fix()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  f.model.state.gps.fix = false;
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::NO_FIX),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(1000000u)));
+}
+
+static void test_group15_invalid_coordinates()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  f.model.state.gps.location.raw.lat = 900000001;
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::
+              INVALID_COORDINATES),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(1000000u)));
+}
+
+static void test_group15_time_wraparound()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  f.model.state.gps.lastMsgTs = 0xFFFFFF00u;
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::VALID),
+      static_cast<uint8_t>(
+          telemetry.gpsSnapshotStatus(0x00000100u)));
+}
+
+static void test_group15_snapshot_encoding()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  Espfc::Rc::CrsfMessage frame{};
+  Espfc::Rc::CrsfMessage standard{};
+
+  telemetry.gpsSnapshot(frame, 1100000u);
+  telemetry.gps(standard);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      Espfc::Rc::CRSF_FRAMETYPE_ESPFC_GPS_SNAPSHOT,
+      frame.type);
+
+  TEST_ASSERT_EQUAL_UINT8(27u, frame.size);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      Espfc::Rc::CRSF_ADDRESS_CRSF_RECEIVER,
+      frame.payload[0]);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      Espfc::Rc::CRSF_ADDRESS_FLIGHT_CONTROLLER,
+      frame.payload[1]);
+
+  TEST_ASSERT_EQUAL_UINT8(1u, frame.payload[2]);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::VALID),
+      frame.payload[3]);
+
+  TEST_ASSERT_EQUAL_UINT8(0x00u, frame.payload[4]);
+  TEST_ASSERT_EQUAL_UINT8(0x01u, frame.payload[5]);
+  TEST_ASSERT_EQUAL_UINT8(0xE2u, frame.payload[6]);
+  TEST_ASSERT_EQUAL_UINT8(0x40u, frame.payload[7]);
+
+  TEST_ASSERT_EQUAL_UINT8(0x00u, frame.payload[8]);
+  TEST_ASSERT_EQUAL_UINT8(0x64u, frame.payload[9]);
+
+  TEST_ASSERT_EQUAL_UINT8_ARRAY(
+      standard.payload,
+      frame.payload + 10,
+      15u);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      frame.crc(),
+      frame.payload[frame.size - 2]);
+}
+
+static void test_group15_invalid_snapshot_has_no_position()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  Espfc::Rc::CrsfMessage frame{};
+
+  f.model.state.gps.fix = false;
+
+  telemetry.gpsSnapshot(frame, 1100000u);
+
+  TEST_ASSERT_EQUAL_UINT8(6u, frame.size);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      static_cast<uint8_t>(
+          Espfc::Telemetry::GpsSnapshotStatus::NO_FIX),
+      frame.payload[3]);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      frame.crc(),
+      frame.payload[frame.size - 2]);
+}
+
+static void test_group15_standard_gps_preserved()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model);
+
+  Espfc::Rc::CrsfMessage frame{};
+
+  telemetry.gps(frame);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      Espfc::Rc::CRSF_FRAMETYPE_GPS,
+      frame.type);
+
+  TEST_ASSERT_EQUAL_UINT8(17u, frame.size);
+
+  TEST_ASSERT_EQUAL_UINT8(12u, frame.payload[14]);
+
+  TEST_ASSERT_EQUAL_UINT8(
+      frame.crc(),
+      frame.payload[frame.size - 2]);
+}
+
+static void test_group15_default_scheduler_disabled()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model);
+
+  MockSerialStream stream;
+
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(1100000u);
+
+  bool sawStandardGps = false;
+
+  for (int i = 0; i < 20; ++i)
+  {
+    stream.data.clear();
+
+    telemetry.process(stream);
+
+    if (stream.data.size() < 4u)
+    {
+      continue;
+    }
+
+    TEST_ASSERT_TRUE(
+        stream.data[2] !=
+        Espfc::Rc::CRSF_FRAMETYPE_ESPFC_GPS_SNAPSHOT);
+
+    if (stream.data[2] ==
+        Espfc::Rc::CRSF_FRAMETYPE_GPS)
+    {
+      sawStandardGps = true;
+    }
+  }
+
+  TEST_ASSERT_TRUE(sawStandardGps);
+}
+
+static void test_group15_snapshot_scheduler()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  MockSerialStream stream;
+
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(1100000u);
+
+  bool sawSnapshot = false;
+  bool sawStandardGps = false;
+
+  for (int i = 0; i < 20; ++i)
+  {
+    stream.data.clear();
+
+    telemetry.process(stream);
+
+    if (stream.data.size() < 4u)
+    {
+      continue;
+    }
+
+    if (stream.data[2] ==
+        Espfc::Rc::CRSF_FRAMETYPE_ESPFC_GPS_SNAPSHOT)
+    {
+      sawSnapshot = true;
+
+      TEST_ASSERT_EQUAL_UINT32(
+          29u,
+          static_cast<uint32_t>(stream.data.size()));
+    }
+
+    if (stream.data[2] ==
+        Espfc::Rc::CRSF_FRAMETYPE_GPS)
+    {
+      sawStandardGps = true;
+    }
+  }
+
+  TEST_ASSERT_TRUE(sawSnapshot);
+  TEST_ASSERT_TRUE(sawStandardGps);
+}
+
+static void test_group15_serial_backpressure()
+{
+  GpsSensorFixture f;
+  prepareGroup15Gps(f);
+
+  Espfc::Telemetry::TelemetryCRSF telemetry(
+      f.model, true);
+
+  MockSerialStream stream;
+
+  When(Method(ArduinoFake(), micros))
+      .AlwaysReturn(1100000u);
+
+  stream.space = 0;
+
+  TEST_ASSERT_EQUAL_INT(
+      0,
+      telemetry.process(stream));
+
+  TEST_ASSERT_TRUE(stream.data.empty());
+
+  stream.space = 1024;
+
+  TEST_ASSERT_EQUAL_INT(
+      1,
+      telemetry.process(stream));
+
+  TEST_ASSERT_FALSE(stream.data.empty());
+}
 int main()
 {
   UNITY_BEGIN();
+
+  RUN_TEST(test_group15_gps_disabled);
+  RUN_TEST(test_group15_no_receiver);
+  RUN_TEST(test_group15_no_sample);
+  RUN_TEST(test_group15_valid_sample);
+  RUN_TEST(test_group15_stale_boundary);
+  RUN_TEST(test_group15_expired_latch);
+  RUN_TEST(test_group15_repeated_sample);
+  RUN_TEST(test_group15_out_of_order);
+  RUN_TEST(test_group15_no_fix);
+  RUN_TEST(test_group15_invalid_coordinates);
+  RUN_TEST(test_group15_time_wraparound);
+  RUN_TEST(test_group15_snapshot_encoding);
+  RUN_TEST(test_group15_invalid_snapshot_has_no_position);
+  RUN_TEST(test_group15_standard_gps_preserved);
+  RUN_TEST(test_group15_default_scheduler_disabled);
+  RUN_TEST(test_group15_snapshot_scheduler);
+  RUN_TEST(test_group15_serial_backpressure);
+
   RUN_TEST(test_group13e_default_axes_locked);
   RUN_TEST(test_group13e_invalid_axis_sign);
   RUN_TEST(test_group13e_invalid_heading_offset);

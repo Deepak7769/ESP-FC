@@ -90,9 +90,25 @@ int TelemetryCRSF::process(Stream::ReadWritable& s) const
       vario(frame);
       break;
 
+    case CRSF_TELEMETRY_STATE_GPS_SNAPSHOT:
+      next = CRSF_TELEMETRY_STATE_ATTI;
+
+      if (!_gpsSnapshotEnabled)
+      {
+        _current = next;
+        return 0;
+      }
+
+      gpsSnapshot(frame, now);
+      break;
+
     default:
       heartbeat(frame);
-      next = CRSF_TELEMETRY_STATE_ATTI;
+
+      next = _gpsSnapshotEnabled
+          ? CRSF_TELEMETRY_STATE_GPS_SNAPSHOT
+          : CRSF_TELEMETRY_STATE_ATTI;
+
       break;
   }
 
@@ -227,6 +243,106 @@ void TelemetryCRSF::gps(Rc::CrsfMessage& msg) const
   msg.writeU16(Utils::toBigEndian16(course));
   msg.writeU16(Utils::toBigEndian16(altitude));
   msg.writeU8(gps.numSats);
+
+  msg.finalize();
+}
+GpsSnapshotStatus TelemetryCRSF::gpsSnapshotStatus(
+    uint32_t now) const
+{
+  const auto& gps = _model.state.gps;
+
+  if (!_model.isFeatureActive(FEATURE_GPS))
+  {
+    return GpsSnapshotStatus::DISABLED;
+  }
+
+  if (!gps.present)
+  {
+    return GpsSnapshotStatus::NO_RECEIVER;
+  }
+
+  if (!gps.diagnosticSampleSeen)
+  {
+    return GpsSnapshotStatus::NO_SAMPLE;
+  }
+
+  if (!gps.diagnosticFresh(now))
+  {
+    return GpsSnapshotStatus::STALE;
+  }
+
+  if (gps.diagnosticOutOfOrder)
+  {
+    return GpsSnapshotStatus::OUT_OF_ORDER;
+  }
+
+  if (gps.diagnosticRepeated)
+  {
+    return GpsSnapshotStatus::REPEATED;
+  }
+
+  if (!gps.fix || gps.fixType != 3)
+  {
+    return GpsSnapshotStatus::NO_FIX;
+  }
+
+  if (!gps.diagnosticCoordinatesValid())
+  {
+    return GpsSnapshotStatus::INVALID_COORDINATES;
+  }
+
+  if (!_model.gpsDiagnosticReady(now))
+  {
+    return GpsSnapshotStatus::NO_SAMPLE;
+  }
+
+  return GpsSnapshotStatus::VALID;
+}
+
+void TelemetryCRSF::gpsSnapshot(
+    Rc::CrsfMessage& msg,
+    uint32_t now) const
+{
+  constexpr uint8_t VERSION = 1;
+
+  const auto& gps = _model.state.gps;
+  const auto status = gpsSnapshotStatus(now);
+
+  msg.prepare(
+      Rc::CRSF_FRAMETYPE_ESPFC_GPS_SNAPSHOT);
+
+  msg.writeU8(Rc::CRSF_ADDRESS_CRSF_RECEIVER);
+  msg.writeU8(Rc::CRSF_ADDRESS_FLIGHT_CONTROLLER);
+  msg.writeU8(VERSION);
+  msg.writeU8(static_cast<uint8_t>(status));
+
+  if (status != GpsSnapshotStatus::VALID)
+  {
+    msg.finalize();
+    return;
+  }
+
+  const uint32_t ageUs =
+      uint32_t(now - gps.lastMsgTs);
+
+  const uint16_t ageMs =
+      static_cast<uint16_t>(ageUs / 1000u);
+
+  msg.writeU32(
+      Utils::toBigEndian32(gps.time));
+
+  msg.writeU16(
+      Utils::toBigEndian16(ageMs));
+
+  Rc::CrsfMessage standard{};
+
+  this->gps(standard);
+
+  constexpr size_t GPS_PAYLOAD_SIZE = 15u;
+
+  msg.write(
+      standard.payload,
+      GPS_PAYLOAD_SIZE);
 
   msg.finalize();
 }

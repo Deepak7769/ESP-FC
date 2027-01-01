@@ -54,6 +54,9 @@ enum
   CRSF_FRAMETYPE_PARAMETER_WRITE = 0x2D,
   CRSF_FRAMETYPE_COMMAND = 0x32,
 
+  // Private ESP-FC GPS diagnostic extension.
+  CRSF_FRAMETYPE_ESPFC_GPS_SNAPSHOT = 0x6E,
+
   // Private ESP-FC receiver voltage display extension.
   CRSF_FRAMETYPE_ESPFC_RX_VOLTAGE = 0x6F,
 
