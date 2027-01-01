@@ -274,9 +274,18 @@ void SerialManager::processMsp(SerialPortState& ss)
         {
           bool useRxVoltageDisplay = false;
 
-#if defined(ESPFC_RX_INA219_DISPLAY) && defined(ESPFC_SERIAL_0)
+#if defined(ESPFC_RX_INA219_DISPLAY)
+
+#if defined(ESPFC_SERIAL_USB) && !defined(ESP32C3)
+          useRxVoltageDisplay =
+              &ss == &_model.state.serial[SERIAL_USB];
+
+#elif defined(ESPFC_SERIAL_0)
           useRxVoltageDisplay =
               &ss == &_model.state.serial[SERIAL_UART_0];
+
+#endif
+
 #endif
 
           _msp.processCommand(
